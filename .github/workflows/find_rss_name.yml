@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       podcast_name:
-        description: 'הכנס את שם הפודקאסט (למשל: הדמוקרטים)'
+        description: 'הכנס את שם הפודקאסט לחיפוש'
         required: true
         type: string
 
@@ -26,8 +26,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install requests
 
-      - name: Run Search
+      - name: Run Search and Send Email
         env:
           PODCAST_NAME: ${{ inputs.podcast_name }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          TO_EMAIL: ${{ secrets.TO_EMAIL }}
         run: |
           python3 find_rss_by_name.py
