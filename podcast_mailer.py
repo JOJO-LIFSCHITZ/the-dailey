@@ -31,7 +31,7 @@ FEEDS = [
         "type": "podcast",
     },
 ]
-DEFAULT_TO = "jojolifschitz@gmail.com"
+DEFAULT_TO = ""
 DRIVE_FOLDER_NAME = "Podcasts"
 # ====================
 
