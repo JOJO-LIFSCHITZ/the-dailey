@@ -5,26 +5,29 @@ import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 
-# הגדרות לשליחת מייל (מומלץ לשמור כ-GitHub Secrets או לעדכן ישירות)
-SENDER_EMAIL = "your-email@gmail.com"
-SENDER_PASSWORD = "your-app-password"  # App Password מתוך חשבון Google
-RECIPIENT_EMAIL = "your-email@gmail.com"
-
 def send_email(subject, body):
+    sender_email = os.environ.get("GMAIL_USER")
+    sender_password = os.environ.get("GMAIL_APP_PASSWORD")
+    recipient_email = os.environ.get("TO_EMAIL")
+
+    if not sender_email or not sender_password or not recipient_email:
+        print("שגיאה: חסרים משתני סביבה לשליחת מייל.")
+        return
+
     try:
         msg = MIMEMultipart()
-        msg['From'] = SENDER_EMAIL
-        msg['To'] = RECIPIENT_EMAIL
+        msg['From'] = sender_email
+        msg['To'] = recipient_email
         msg['Subject'] = subject
         
         msg.attach(MIMEText(body, 'plain', 'utf-8'))
         
         server = smtplib.SMTP('smtp.gmail.com', 587)
         server.starttls()
-        server.login(SENDER_EMAIL, SENDER_PASSWORD)
-        server.sendmail(SENDER_EMAIL, RECIPIENT_EMAIL, msg.as_string())
+        server.login(sender_email, sender_password)
+        server.sendmail(sender_email, recipient_email, msg.as_string())
         server.quit()
-        print("המייל נשלח בהצלחה!")
+        print("המייל נשלח בהצלחה לתיבת הדואר שלך!")
     except Exception as e:
         print(f"שגיאה בשליחת המייל: {e}")
 
@@ -67,7 +70,6 @@ if __name__ == "__main__":
                 print(line)
                 email_body += line
             
-            # שליחת התוצאות למייל
             send_email(f"Podcast RSS: {query}", email_body)
         else:
             print("לא נמצאו תוצאות.")
