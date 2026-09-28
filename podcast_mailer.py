@@ -20,6 +20,16 @@ FEEDS = [
         "url": "https://techblogwriter.libsyn.com/rss",
         "type": "podcast",
     },
+    {
+        "name": "TEDTalks",
+        "url": "https://feeds.feedburner.com/TEDTalks_audio",
+        "type": "podcast",
+    },
+    {
+        "name": "israel news",
+        "url": "https://feeds.simplecast.com/ZgXQt_UM",
+        "type": "podcast",
+    },
 ]
 DEFAULT_TO = "jojolifschitz@gmail.com"
 DRIVE_FOLDER_NAME = "Podcasts"
