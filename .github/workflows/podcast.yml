@@ -2,7 +2,7 @@ name: Podcast Mailer
 
 on:
   schedule:
-    - cron: "0 */2 * *  *"
+    - cron: "0 */2 * * *"
   workflow_dispatch:
     inputs:
       test:
@@ -17,15 +17,15 @@ jobs:
   run:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-          
+
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
-        
+
       - name: Install dependencies
         run: pip install feedparser requests yt-dlp
 
@@ -34,6 +34,9 @@ jobs:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           TEST_SEND: ${{ github.event.inputs.test }}
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+          GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
         run: python podcast_mailer.py
 
       - name: Save state
