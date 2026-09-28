@@ -5,7 +5,7 @@ import requests
 from pathlib import Path
 
 def download_latest_episodes(rss_url, download_dir="downloads", max_episodes=3):
-    print(בודק את ה-RSS: {rss_url}...)
+    print(f"בודק את ה-RSS: {rss_url}...")
     
     # יצירת תיקיית הורדות אם אינה קיימת
     Path(download_dir).mkdir(parents=True, exist_ok=True)
@@ -17,7 +17,7 @@ def download_latest_episodes(rss_url, download_dir="downloads", max_episodes=3):
         print("שגיאה: לא נמצאו פרקים בפיד ה-RSS הזה.")
         return
     
-    print( נמצאו {len(feed.entries)} פרקים. מוריד את {max_episodes} האחרונים...)
+    print(f"נמצאו {len(feed.entries)} פרקים. מוריד את ה-{max_episodes} האחרונים...")
     
     count = 0
     for entry in feed.entries:
@@ -39,7 +39,6 @@ def download_latest_episodes(rss_url, download_dir="downloads", max_episodes=3):
                     break
                     
         if not audio_url:
-            # ניסיון אחרון למצוא קישור שמסתיים ב-.mp3
             if hasattr(entry, 'link') and entry.link.endswith('.mp3'):
                 audio_url = entry.link
 
@@ -63,7 +62,7 @@ def download_latest_episodes(rss_url, download_dir="downloads", max_episodes=3):
                     for chunk in response.iter_content(chunk_size=8192):
                         if chunk:
                             f.write(chunk)
-                print(ف"הורדה הושלמה: {file_path}")
+                print(f"הורדה הושלמה: {file_path}")
                 count += 1
             except Exception as e:
                 print(f"שגיאה בהורדת הקובץ {entry.title}: {e}")
@@ -71,7 +70,6 @@ def download_latest_episodes(rss_url, download_dir="downloads", max_episodes=3):
             print(f"לא נמצא קישור אודיו תקין עבור הפרק: {entry.title}")
 
 if __name__ == "__main__":
-    # מקבל את כתובת ה-RSS ממשתנה הסביבה או מהקלט
     rss_input = os.environ.get("RSS_URL")
     
     if rss_input:
