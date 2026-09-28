@@ -1,6 +1,8 @@
 import os
 import json
+import math
 import mimetypes
+import re
 import smtplib
 import tempfile
 from email.message import EmailMessage
@@ -12,6 +14,7 @@ import requests
 DRIVE_FOLDER_NAME = "Downloads"
 MAX_GB = 5          # refuse to download files bigger than this
 RESULTS = 8         # how many search results to email
+FETCH = 40          # how many candidates to fetch before ranking
 # ====================
 
 GMAIL_USER = os.environ["GMAIL_USER"]
@@ -23,6 +26,7 @@ GDRIVE_REFRESH_TOKEN = os.environ["GDRIVE_REFRESH_TOKEN"]
 
 ACTION = os.environ.get("ACTION", "search").strip()
 TEXT = os.environ.get("TEXT", "").strip()
+MEDIATYPE = os.environ.get("MEDIATYPE", "any").strip()
 REPO = os.environ.get("GITHUB_REPOSITORY", "")
 
 UA = {"User-Agent": "Mozilla/5.0 (personal file finder)"}
@@ -142,27 +146,78 @@ def human(n):
     return f"{n:.1f} TB"
 
 
-def search(query):
+def first(v):
+    if isinstance(v, list):
+        return v[0] if v else ""
+    return v or ""
+
+
+def ia_query(q, fields):
     r = requests.get(
         "https://archive.org/advancedsearch.php",
-        params={
-            "q": f"({query}) AND NOT access-restricted-item:true",
-            "fl[]": ["identifier", "title", "mediatype"],
-            "rows": RESULTS,
-            "page": 1,
-            "output": "json",
-        },
+        params={"q": q, "fl[]": fields, "rows": FETCH, "page": 1, "output": "json"},
         headers=UA,
         timeout=60,
     )
     r.raise_for_status()
-    docs = r.json()["response"]["docs"]
+    return r.json()["response"]["docs"]
+
+
+def rank(docs, words, phrase):
+    def score(d):
+        title = str(first(d.get("title"))).lower()
+        creator = str(first(d.get("creator"))).lower()
+        sc = 0.0
+        if phrase in title:
+            sc += 100
+        sc += 10 * sum(1 for w in words if w in title)
+        sc += 3 * sum(1 for w in words if w in creator)
+        try:
+            sc += 5 * math.log10(int(first(d.get("downloads")) or 0) + 1)
+        except ValueError:
+            pass
+        return sc
+
+    return sorted(docs, key=score, reverse=True)
+
+
+def search(query, mediatype="any"):
+    clean = re.sub(r"[^\w\s\-\.']", " ", query, flags=re.UNICODE)
+    words = [w.lower() for w in clean.split()]
+    if not words:
+        raise ValueError("Empty search")
+    phrase = " ".join(words)
+    terms = " AND ".join(words)
+
+    extra = " AND NOT access-restricted-item:true"
+    if mediatype and mediatype != "any":
+        extra = f" AND mediatype:{mediatype}" + extra
+
+    fields = ["identifier", "title", "creator", "mediatype", "downloads", "year"]
+    docs = []
+    # 1) title/creator match first, then any-field match
+    try:
+        docs = ia_query(
+            f'(title:("{phrase}")^10 OR creator:("{phrase}")^5 OR ({terms}))' + extra,
+            fields,
+        )
+    except Exception as e:
+        print(f"Advanced query failed: {e}")
+    # 2) fallback: simple query
     if not docs:
-        send_mail(f"[File Finder] No results: {query}", "Nothing found. Try other words.")
+        docs = ia_query(f"({terms})" + extra, fields)
+
+    if not docs:
+        send_mail(
+            f"[File Finder] No results: {query}",
+            "Nothing found. Tips: use English, fewer words, or change the type to 'any'.",
+        )
         return
 
+    docs = rank(docs, words, phrase)[:RESULTS]
+
     workflow_url = f"https://github.com/{REPO}/actions/workflows/finder.yml"
-    lines = [f"Results for: {query}", ""]
+    lines = [f"Results for: {query}  (type: {mediatype})", ""]
     for i, d in enumerate(docs, 1):
         ident = d["identifier"]
         try:
@@ -170,9 +225,11 @@ def search(query):
             info = f"{f['name']} ({human(f.get('size') or 0)})"
         except Exception:
             info = "(could not read file list)"
+        by = first(d.get("creator"))
         lines += [
-            f"{i}. {d.get('title', ident)}",
-            f"   Type: {d.get('mediatype', '?')}",
+            f"{i}. {first(d.get('title')) or ident}" + (f" - {by}" if by else ""),
+            f"   Type: {d.get('mediatype', '?')}   Year: {first(d.get('year')) or '?'}"
+            f"   Downloads: {first(d.get('downloads')) or '?'}",
             f"   File: {info}",
             f"   Page: https://archive.org/details/{ident}",
             f"   To upload, use this text:  {ident}",
@@ -221,7 +278,7 @@ def main():
     if not TEXT:
         raise ValueError("Empty text")
     if ACTION == "search":
-        search(TEXT)
+        search(TEXT, MEDIATYPE)
     elif ACTION == "upload":
         upload(TEXT)
     else:
