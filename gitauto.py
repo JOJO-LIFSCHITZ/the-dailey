@@ -56,12 +56,16 @@ def process_entry(feed_title, entry):
         print(f"No audio file found for: {title}")
         return
 
-    full_name = f"[{feed_title}] {title}"
-    safe = "".join(c for c in full_name[:100] if c.isalnum() or c in " -_.,'[]():!#") or "episode"
+    full_name = f"{feed_title} - {title}"
+    # החלפת הסוגריים המרובעים בגרשיים בתווים המותרים בשם הקובץ
+    safe = "".join(c for c in full_name[:100] if c.isalnum() or c in " -_.,()'") or "episode"
     filename = f"{safe}.mp3"
     
     print(f"Downloading: {filename}")
-    download_podcast(enclosures[0]["href"], filename)
+    try:
+        download_podcast(enclosures[0]["href"], filename)
+    except Exception as e:
+        print(f"Failed to download {filename}: {e}")
 
 
 def main():
