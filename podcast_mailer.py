@@ -1,8 +1,7 @@
 import datetime
-import os
 import json
+import os
 import smtplib
-import subprocess
 import tempfile
 from email.message import EmailMessage
 
@@ -10,69 +9,23 @@ import feedparser
 import requests
 
 # ===== Settings =====
+# פשוט להוסיף URL של RSS ברשימה - אין צורך להקליד שמות או סוגים!
 FEEDS = [
-    {
-        "name": "The Daily",
-        "url": "https://feeds.simplecast.com/54nAGcIl",
-        "type": "podcast",
-    },
-    {
-        "name": "Calcalist",
-        "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCnl6VjqWdAIqbuhPb7XR7LA",
-        "type": "youtube",
-    },
-    {
-        "name": "Fox News",
-        "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCKubKoe1CBw_-n_GXetEQbg",
-        "type": "youtube",
-    },
-    {
-        "name": "Bright Side",
-        "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC4rlAVgAK0SGk-yTfe5PUQw",
-        "type": "youtube",
-    },
-    {
-        "name": "Tech Talks Daily",
-        "url": "https://techblogwriter.libsyn.com/rss",
-        "type": "podcast",
-    },
-    {
-        "name": "TEDTalks",
-        "url": "https://feeds.feedburner.com/TEDTalks_audio",
-        "type": "podcast",
-    },
-    {
-        "name": "israel news",
-        "url": "https://feeds.simplecast.com/ZgXQt_UM",
-        "type": "podcast",
-    },
-    {
-        "name": "BBS",
-        "url": "https://podcasts.files.bbci.co.uk/p02nq0gn.rss",
-        "type": "podcast",
-    },
-    {
-        "name": "The Daily World Brief",
-        "url": "https://feed.podbean.com/dailyworldbrief/feed.xml",
-        "type": "podcast",
-    },
-    {
-        "name": "cbs news",
-        "url": "https://rss.amperwave.net/v2/feed/audacynetwork/4cbf0abf775be3cab2bd61a739939f1b",
-        "type": "podcast",
-    },
-    {
-        "name": "חוץ לארץ",
-        "url": "https://www.omnycontent.com/d/playlist/397b9456-4f75-4509-acff-ac0600b4a6a4/6b5c19f7-a385-49c0-bb95-ad4a0071daea/08535d76-8bf4-4bf2-af8d-ad4a007205a3/podcast.rss",
-        "type": "podcast",
-    },
+    "https://feeds.simplecast.com/54nAGcIl",
+    "https://techblogwriter.libsyn.com/rss",
+    "https://feeds.feedburner.com/TEDTalks_audio",
+    "https://feeds.simplecast.com/ZgXQt_UM",
+    "https://podcasts.files.bbci.co.uk/p02nq0gn.rss",
+    "https://feed.podbean.com/dailyworldbrief/feed.xml",
+    "https://rss.amperwave.net/v2/feed/audacynetwork/4cbf0abf775be3cab2bd61a739939f1b",
+    "https://www.omnycontent.com/d/playlist/397b9456-4f75-4509-acff-ac0600b4a6a4/6b5c19f7-a385-49c0-bb95-ad4a007205a3/podcast.rss",
 ]
+
 DEFAULT_TO = ""
 DRIVE_FOLDER_NAME = "Podcasts"
 # ====================
 
 STATE_FILE = "seen.json"
-MAX_MB = 18  # Gmail limit is 25MB, base64 adds ~33%
 
 GMAIL_USER = os.environ["GMAIL_USER"]
 GMAIL_APP_PASSWORD = os.environ["GMAIL_APP_PASSWORD"]
@@ -96,31 +49,19 @@ def save_state(state):
         json.dump(state, f, ensure_ascii=False, indent=2)
 
 
-def send_mail(subject, body, attachment_path=None):
+def send_mail(subject, body):
     msg = EmailMessage()
     msg["From"] = GMAIL_USER
     msg["To"] = TO_EMAIL
     msg["Subject"] = subject
     msg.set_content(body)
-    if attachment_path:
-        with open(attachment_path, "rb") as f:
-            data = f.read()
-        msg.add_attachment(
-            data,
-            maintype="audio",
-            subtype="mpeg",
-            filename=os.path.basename(attachment_path),
-        )
+
     with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
         server.login(GMAIL_USER, GMAIL_APP_PASSWORD)
         server.send_message(msg)
 
 
 # ---------- Google Drive ----------
-def drive_enabled():
-    return all([GDRIVE_CLIENT_ID, GDRIVE_CLIENT_SECRET, GDRIVE_REFRESH_TOKEN])
-
-
 def drive_token():
     r = requests.post(
         "https://oauth2.googleapis.com/token",
@@ -161,12 +102,12 @@ def drive_folder(token):
     r.raise_for_status()
     return r.json()["id"]
 
+
 def cleanup_old_drive_files(token, folder_id, max_days=14):
-    """מוחק קבצים מתיקיית ה-Drive שנמצאים שם יותר מ-14 ימים"""
     headers = {"Authorization": f"Bearer {token}"}
     cutoff_date = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=max_days)).isoformat()
     q = f"'{folder_id}' in parents and createdTime < '{cutoff_date}' and trashed=false"
-    
+
     try:
         r = requests.get(
             "https://www.googleapis.com/drive/v3/files",
@@ -176,7 +117,7 @@ def cleanup_old_drive_files(token, folder_id, max_days=14):
         )
         r.raise_for_status()
         files = r.json().get("files", [])
-        
+
         for file in files:
             file_id = file["id"]
             del_r = requests.delete(
@@ -188,11 +129,14 @@ def cleanup_old_drive_files(token, folder_id, max_days=14):
             print(f"Deleted old Drive file: {file.get('name')} ({file_id})")
     except Exception as e:
         print(f"Failed to cleanup old Drive files: {e}")
-        
+
 
 def upload_to_drive(path, filename):
     token = drive_token()
     folder_id = drive_folder(token)
+
+    cleanup_old_drive_files(token, folder_id, max_days=14)
+
     headers = {
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json; charset=UTF-8",
@@ -231,98 +175,58 @@ def download_podcast(url, folder):
     return path
 
 
-def download_youtube(url, folder):
-    out = os.path.join(folder, "episode.%(ext)s")
-    subprocess.run(
-        ["yt-dlp", "-x", "--audio-format", "mp3", "--audio-quality", "5", "-o", out, url],
-        check=True,
-    )
-    return os.path.join(folder, "episode.mp3")
-
-
-def compress(path, folder):
-    """Re-encode to small mono MP3 (fine for speech) so it fits in email."""
-    small = os.path.join(folder, "episode_small.mp3")
-    subprocess.run(
-        ["ffmpeg", "-y", "-i", path, "-ac", "1", "-b:a", "32k", small],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    return small
-
-
-def process_entry(feed, entry):
+def process_entry(feed_title, entry):
     title = entry.get("title", "New episode")
     link = entry.get("link", "")
-    subject = f"[{feed['name']}] {title}"
+    subject = f"[{feed_title}] {title}"
     safe = "".join(c for c in title[:60] if c.isalnum() or c in " -_.,'") or "episode"
 
     with tempfile.TemporaryDirectory() as tmp:
         try:
-            if feed["type"] == "podcast":
-                enclosures = entry.get("enclosures", [])
-                if not enclosures:
-                    send_mail(subject, f"No audio file found.\n{link}")
-                    return
-                path = download_podcast(enclosures[0]["href"], tmp)
-            else:
-                path = download_youtube(link, tmp)
+            enclosures = entry.get("enclosures", [])
+            if not enclosures:
+                send_mail(subject, f"No audio file found.\n{link}")
+                return
+            path = download_podcast(enclosures[0]["href"], tmp)
 
-            size_mb = os.path.getsize(path) / (1024 * 1024)
-
-            # Too big for email -> save the full-quality file to Google Drive
-            if size_mb > MAX_MB and drive_enabled():
-                try:
-                    drive_link = upload_to_drive(path, f"{safe}.mp3")
-                    send_mail(
-                        subject,
-                        "The episode is too big for email, so it was saved to your "
-                        f"Google Drive (folder: {DRIVE_FOLDER_NAME}).\n\n"
-                        f"{drive_link}\n\n{title}\n{link}",
-                    )
-                    return
-                except Exception as e:
-                    print(f"Drive upload failed: {e}")
-
-            # Fallback: compress so it fits in email
-            if size_mb > MAX_MB:
-                path = compress(path, tmp)
-                size_mb = os.path.getsize(path) / (1024 * 1024)
-
-            if size_mb > MAX_MB:
-                send_mail(subject, f"File is too big for email ({size_mb:.1f} MB).\n{link}")
-            else:
-                final_path = os.path.join(tmp, f"{safe}.mp3")
-                os.rename(path, final_path)
-                send_mail(subject, f"{title}\n{link}", final_path)
+            drive_link = upload_to_drive(path, f"{safe}.mp3")
+            send_mail(
+                subject,
+                f"הפרק החדש עלה ל-Google Drive בתיקייה '{DRIVE_FOLDER_NAME}':\n\n"
+                f"להאזנה/הורדה: {drive_link}\n\n"
+                f"כותרת: {title}\n"
+                f"קישור מקורי: {link}",
+            )
         except Exception as e:
-            send_mail(subject, f"Could not download the audio.\nError: {e}\n{link}")
+            send_mail(subject, f"Could not process the episode.\nError: {e}\n{link}")
 
 
 def main():
     state = load_state()
-    for feed in FEEDS:
-        parsed = feedparser.parse(feed["url"])
+    for feed_url in FEEDS:
+        if not feed_url.strip():
+            continue
+
+        parsed = feedparser.parse(feed_url)
+        feed_title = parsed.feed.get("title", "Podcast")
         entries = parsed.entries
         ids = [e.get("id") or e.get("link") for e in entries]
 
         if TEST_SEND and entries:
-            process_entry(feed, entries[0])
-            state.setdefault(feed["url"], ids)
+            process_entry(feed_title, entries[0])
+            state.setdefault(feed_url, ids)
             continue
 
-        # First run for this feed: remember existing episodes, send nothing
-        if feed["url"] not in state:
-            state[feed["url"]] = ids
+        if feed_url not in state:
+            state[feed_url] = ids
             continue
 
-        seen = set(state[feed["url"]])
+        seen = set(state[feed_url])
         for entry, eid in reversed(list(zip(entries, ids))):
             if eid not in seen:
-                process_entry(feed, entry)
+                process_entry(feed_title, entry)
                 seen.add(eid)
-        state[feed["url"]] = list(seen)
+        state[feed_url] = list(seen)
 
     save_state(state)
 
