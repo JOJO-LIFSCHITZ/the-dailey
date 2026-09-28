@@ -1,0 +1,42 @@
+name: Manual Downloader to Google Drive
+
+on:
+  workflow_dispatch:
+    inputs:
+      rss_url:
+        description: 'הכנס כתובת RSS של הפודקאסט'
+        required: true
+        type: string
+
+jobs:
+  run-manual-downloader:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install feedparser requests
+
+      - name: Run Manual Downloader
+        env:
+          RSS_URL: ${{ inputs.rss_url }}
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+          GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
+        run: |
+          python3 manual_downloader.py
+
+      - name: Commit updated manual history
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "Update manual download history [skip ci]"
+          file_pattern: "manual_seen.json"
