@@ -1,3 +1,4 @@
+import datetime
 import os
 import json
 import smtplib
@@ -145,6 +146,34 @@ def drive_folder(token):
     r.raise_for_status()
     return r.json()["id"]
 
+def cleanup_old_drive_files(token, folder_id, max_days=14):
+    """מוחק קבצים מתיקיית ה-Drive שנמצאים שם יותר מ-14 ימים"""
+    headers = {"Authorization": f"Bearer {token}"}
+    cutoff_date = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=max_days)).isoformat()
+    q = f"'{folder_id}' in parents and createdTime < '{cutoff_date}' and trashed=false"
+    
+    try:
+        r = requests.get(
+            "https://www.googleapis.com/drive/v3/files",
+            headers=headers,
+            params={"q": q, "fields": "files(id, name, createdTime)"},
+            timeout=60,
+        )
+        r.raise_for_status()
+        files = r.json().get("files", [])
+        
+        for file in files:
+            file_id = file["id"]
+            del_r = requests.delete(
+                f"https://www.googleapis.com/drive/v3/files/{file_id}",
+                headers=headers,
+                timeout=60,
+            )
+            del_r.raise_for_status()
+            print(f"Deleted old Drive file: {file.get('name')} ({file_id})")
+    except Exception as e:
+        print(f"Failed to cleanup old Drive files: {e}")
+        
 
 def upload_to_drive(path, filename):
     token = drive_token()
