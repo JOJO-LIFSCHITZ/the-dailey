@@ -63,18 +63,20 @@ def send_mail(subject, body):
 
 # ---------- Google Drive ----------
 def drive_token():
+    payload = {
+        "client_id": GDRIVE_CLIENT_ID,
+        "client_secret": GDRIVE_CLIENT_SECRET,
+        "refresh_token": GDRIVE_REFRESH_TOKEN,
+        "grant_type": "refresh_token",
+    }
     r = requests.post(
         "https://oauth2.googleapis.com/token",
-        data={
-            "client_id": GDRIVE_CLIENT_ID,
-            "client_secret": GDRIVE_CLIENT_SECRET,
-            "refresh_token": GDRIVE_REFRESH_TOKEN,
-            "grant_type": "refresh_token",
-        },
+        data=payload,
         timeout=60,
     )
+    if r.status_code != 200:
+        print(f"OAuth Error Response: {r.text}")
     r.raise_for_status()
-    return r.json()["access_token"]
     return r.json()["access_token"]
 
 
