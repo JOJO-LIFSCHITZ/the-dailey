@@ -1,6 +1,6 @@
 import datetime
-import os
 import json
+import os
 import smtplib
 import subprocess
 import tempfile
@@ -72,7 +72,6 @@ DRIVE_FOLDER_NAME = "Podcasts"
 # ====================
 
 STATE_FILE = "seen.json"
-MAX_MB = 18  # Gmail limit is 25MB, base64 adds ~33%
 
 GMAIL_USER = os.environ["GMAIL_USER"]
 GMAIL_APP_PASSWORD = os.environ["GMAIL_APP_PASSWORD"]
@@ -96,31 +95,20 @@ def save_state(state):
         json.dump(state, f, ensure_ascii=False, indent=2)
 
 
-def send_mail(subject, body, attachment_path=None):
+def send_mail(subject, body):
+    """שולח מייל טקסט בלבד ללא קבצים מצורפים למניעת חסימת Gmail"""
     msg = EmailMessage()
     msg["From"] = GMAIL_USER
     msg["To"] = TO_EMAIL
     msg["Subject"] = subject
     msg.set_content(body)
-    if attachment_path:
-        with open(attachment_path, "rb") as f:
-            data = f.read()
-        msg.add_attachment(
-            data,
-            maintype="audio",
-            subtype="mpeg",
-            filename=os.path.basename(attachment_path),
-        )
+    
     with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
         server.login(GMAIL_USER, GMAIL_APP_PASSWORD)
         server.send_message(msg)
 
 
 # ---------- Google Drive ----------
-def drive_enabled():
-    return all([GDRIVE_CLIENT_ID, GDRIVE_CLIENT_SECRET, GDRIVE_REFRESH_TOKEN])
-
-
 def drive_token():
     r = requests.post(
         "https://oauth2.googleapis.com/token",
@@ -161,6 +149,7 @@ def drive_folder(token):
     r.raise_for_status()
     return r.json()["id"]
 
+
 def cleanup_old_drive_files(token, folder_id, max_days=14):
     """מוחק קבצים מתיקיית ה-Drive שנמצאים שם יותר מ-14 ימים"""
     headers = {"Authorization": f"Bearer {token}"}
@@ -188,11 +177,15 @@ def cleanup_old_drive_files(token, folder_id, max_days=14):
             print(f"Deleted old Drive file: {file.get('name')} ({file_id})")
     except Exception as e:
         print(f"Failed to cleanup old Drive files: {e}")
-        
+
 
 def upload_to_drive(path, filename):
     token = drive_token()
     folder_id = drive_folder(token)
+    
+    # מוחק קבצים הישנים מ-14 יום
+    cleanup_old_drive_files(token, folder_id, max_days=14)
+
     headers = {
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json; charset=UTF-8",
@@ -240,18 +233,6 @@ def download_youtube(url, folder):
     return os.path.join(folder, "episode.mp3")
 
 
-def compress(path, folder):
-    """Re-encode to small mono MP3 (fine for speech) so it fits in email."""
-    small = os.path.join(folder, "episode_small.mp3")
-    subprocess.run(
-        ["ffmpeg", "-y", "-i", path, "-ac", "1", "-b:a", "32k", small],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    return small
-
-
 def process_entry(feed, entry):
     title = entry.get("title", "New episode")
     link = entry.get("link", "")
@@ -269,35 +250,17 @@ def process_entry(feed, entry):
             else:
                 path = download_youtube(link, tmp)
 
-            size_mb = os.path.getsize(path) / (1024 * 1024)
-
-            # Too big for email -> save the full-quality file to Google Drive
-            if size_mb > MAX_MB and drive_enabled():
-                try:
-                    drive_link = upload_to_drive(path, f"{safe}.mp3")
-                    send_mail(
-                        subject,
-                        "The episode is too big for email, so it was saved to your "
-                        f"Google Drive (folder: {DRIVE_FOLDER_NAME}).\n\n"
-                        f"{drive_link}\n\n{title}\n{link}",
-                    )
-                    return
-                except Exception as e:
-                    print(f"Drive upload failed: {e}")
-
-            # Fallback: compress so it fits in email
-            if size_mb > MAX_MB:
-                path = compress(path, tmp)
-                size_mb = os.path.getsize(path) / (1024 * 1024)
-
-            if size_mb > MAX_MB:
-                send_mail(subject, f"File is too big for email ({size_mb:.1f} MB).\n{link}")
-            else:
-                final_path = os.path.join(tmp, f"{safe}.mp3")
-                os.rename(path, final_path)
-                send_mail(subject, f"{title}\n{link}", final_path)
+            # העלאה תמידית ל-Google Drive ושליחת מייל עדכון בלבד
+            drive_link = upload_to_drive(path, f"{safe}.mp3")
+            send_mail(
+                subject,
+                f"הפרק החדש עלה ל-Google Drive בתיקייה '{DRIVE_FOLDER_NAME}':\n\n"
+                f"להאזנה/הורדה: {drive_link}\n\n"
+                f"כותרת: {title}\n"
+                f"קישור מקורי: {link}",
+            )
         except Exception as e:
-            send_mail(subject, f"Could not download the audio.\nError: {e}\n{link}")
+            send_mail(subject, f"Could not process the episode.\nError: {e}\n{link}")
 
 
 def main():
@@ -312,7 +275,7 @@ def main():
             state.setdefault(feed["url"], ids)
             continue
 
-        # First run for this feed: remember existing episodes, send nothing
+        # הרצה ראשונה עבור פיד חדש: שומר את ההיסטוריה ולא שולח הכל מחדש
         if feed["url"] not in state:
             state[feed["url"]] = ids
             continue
