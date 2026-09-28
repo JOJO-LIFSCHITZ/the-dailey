@@ -15,6 +15,11 @@ FEEDS = [
         "url": "https://feeds.simplecast.com/54nAGcIl",
         "type": "podcast",
     },
+    {
+        "name": "Tech Talks Daily",
+        "url": "https://techblogwriter.libsyn.com/rss",
+        "type": "podcast",
+    },
 ]
 DEFAULT_TO = "jojolifschitz@gmail.com"
 DRIVE_FOLDER_NAME = "Podcasts"
