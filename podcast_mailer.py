@@ -4,12 +4,12 @@ import os
 import smtplib
 import tempfile
 from email.message import EmailMessage
+from pathlib import Path
 
 import feedparser
 import requests
 
 # ===== Settings =====
-# פשוט להוסיף URL של RSS ברשימה - אין צורך להקליד שמות או סוגים!
 FEEDS = [
     "https://feeds.simplecast.com/54nAGcIl",
     "https://techblogwriter.libsyn.com/rss",
@@ -29,6 +29,7 @@ FEEDS = [
 
 DEFAULT_TO = ""
 DRIVE_FOLDER_NAME = "Podcasts"
+LOCAL_DOWNLOAD_DIR = "downloads"  # תיקייה מקומית לגיבוי ב-Artifacts
 # ====================
 
 STATE_FILE = "seen.json"
@@ -200,14 +201,36 @@ def process_entry(feed_title, entry):
                 return
             path = download_podcast(enclosures[0]["href"], tmp)
 
-            drive_link = upload_to_drive(path, f"{safe}.mp3")
-            send_mail(
-                subject,
-                f"הפרק החדש עלה ל-Google Drive בתיקייה '{DRIVE_FOLDER_NAME}':\n\n"
-                f"להאזנה/הורדה: {drive_link}\n\n"
-                f"כותרת: {title}\n"
-                f"קישור מקורי: {link}",
-            )
+            # מנסה לעלות ל-Google Drive
+            try:
+                drive_link = upload_to_drive(path, f"{safe}.mp3")
+                send_mail(
+                    subject,
+                    f"הפרק החדש עלה ל-Google Drive בתיקייה '{DRIVE_FOLDER_NAME}':\n\n"
+                    f"להאזנה/הורדה: {drive_link}\n\n"
+                    f"כותרת: {title}\n"
+                    f"קישור מקורי: {link}",
+                )
+            except Exception as drive_error:
+                print(ف"Google Drive upload failed ({drive_error}), saving locally for GitHub Artifact fallback...")
+                
+                # גיבוי מקומי בגלל נפח/שגיאה בגוגל דרייב
+                Path(LOCAL_DOWNLOAD_DIR).mkdir(parents=True, exist_ok=True)
+                local_file_path = os.path.join(LOCAL_DOWNLOAD_DIR, f"{safe}.mp3")
+                
+                # העתקת הקובץ מתיקיית ה-temp לתיקיית הגיבוי המקומית
+                import shutil
+                shutil.copy(path, local_file_path)
+                
+                send_mail(
+                    subject + " [GitHub Artifact Backup]",
+                    f"העלייה ל-Google Drive נכשלה (ייתכן שנגמר המקום):\n{drive_error}\n\n"
+                    f"הפרק נשמר בהצלחה בגיבוי המקומי של GitHub Actions (Artifacts)!\n"
+                    f"תוכל להיכנס ל-GitHub ולשלוף אותו משם.\n\n"
+                    f"כותרת: {title}\n"
+                    f"קישור מקורי: {link}",
+                )
+
         except Exception as e:
             send_mail(subject, f"Could not process the episode.\nError: {e}\n{link}")
 
