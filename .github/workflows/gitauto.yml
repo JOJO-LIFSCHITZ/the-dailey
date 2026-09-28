@@ -31,9 +31,17 @@ jobs:
           TEST_SEND: ${{ github.event.inputs.test }}
         run: python gitauto.py
 
-      - name: Save files and state
+      - name: Upload podcast episodes as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: podcast-episodes
+          path: podcasts/
+
+      - name: Save state and files
         run: |
           git config user.name "bot"
           git config user.email "bot@users.noreply.github.com"
+          # מניעת שגיאת 100MB: מחיקת קבצים שגדולים מ-95MB מתיקיית הגיט בלבד (הם עדיין יישמרו ב-Artifact)
+          find podcasts/ -type f -size +95M -exec rm -f {} +
           git add seen.json podcasts/
-          git diff --cached --quiet || (git commit -m "Add new podcast episodes and update state" && git push)
+          git diff --cached --quiet || (git commit -m "Add podcast episodes and update state" && git push)
