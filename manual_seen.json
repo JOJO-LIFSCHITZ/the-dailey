@@ -12,5 +12,12 @@
   "https://www.omnycontent.com/d/playlist/178d72a7-a889-4132-8008-a5cc014ed109/a465fce4-e5ad-4f2a-9ccf-b3c400aef270/9a28d2a3-b512-4a46-af42-b3c400aef645/podcast.rss": [
     "5a538d82-5581-44c4-99d9-b4cd00d25d4e",
     "5d53da2a-19e4-4ffb-ad2e-b4c0007d8d44"
+  ],
+  "https://www.spreaker.com/show/4228834/episodes/feed": [
+    "https://api.spreaker.com/episode/72560973",
+    "https://api.spreaker.com/episode/74189234",
+    "https://api.spreaker.com/episode/71746941",
+    "https://api.spreaker.com/episode/73190487",
+    "https://api.spreaker.com/episode/72175479"
   ]
 }
