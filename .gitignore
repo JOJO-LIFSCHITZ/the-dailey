@@ -1,0 +1,8 @@
+# Environment variables and secrets
+.env
+*.json
+!seen.json
+
+# Temporary audio and cache files
+*.mp3
+__pycache__/
