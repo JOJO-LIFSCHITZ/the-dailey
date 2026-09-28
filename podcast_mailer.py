@@ -18,7 +18,7 @@ FEEDS = [
     "https://podcasts.files.bbci.co.uk/p02nq0gn.rss",
     "https://feed.podbean.com/dailyworldbrief/feed.xml",
     "https://rss.amperwave.net/v2/feed/audacynetwork/4cbf0abf775be3cab2bd61a739939f1b",
-    "https://www.omnycontent.com/d/playlist/397b9456-4f75-4509-acff-ac0600b4a6a4/6b5c19f7-a385-49c0-bb95-ad4a007205a3/podcast.rss",
+    "https://www.omnycontent.com/d/playlist/397b9456-4f75-4509-acff-ac0600b4a6a4/6b5c19f7-a385-49c0-bb95-ad4a0071daea/08535d76-8bf4-4bf2-af8d-ad4a007205a3/podcast.rss",
 ]
 
 DEFAULT_TO = ""
@@ -211,10 +211,14 @@ def main():
             continue
 
         parsed = feedparser.parse(feed_url)
+        if not parsed.entries:
+            send_mail("Feed not working", f"No entries found for:\n{feed_url}\nstatus={parsed.get('status')}")
+            continue
+
         feed_title = parsed.feed.get("title", "Podcast")
         entries = parsed.entries
         ids = [e.get("id") or e.get("link") for e in entries]
-
+        
         if TEST_SEND and entries:
             process_entry(feed_title, entries[0])
             state.setdefault(feed_url, ids)
