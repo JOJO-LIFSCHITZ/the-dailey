@@ -17,6 +17,7 @@ FEEDS = [
     },
 ]
 DEFAULT_TO = "jojolifschitz@gmail.com"
+DRIVE_FOLDER_NAME = "Podcasts"
 # ====================
 
 STATE_FILE = "seen.json"
@@ -26,6 +27,10 @@ GMAIL_USER = os.environ["GMAIL_USER"]
 GMAIL_APP_PASSWORD = os.environ["GMAIL_APP_PASSWORD"]
 TO_EMAIL = os.environ.get("TO_EMAIL") or DEFAULT_TO
 TEST_SEND = os.environ.get("TEST_SEND") == "true"
+
+GDRIVE_CLIENT_ID = os.environ.get("GDRIVE_CLIENT_ID")
+GDRIVE_CLIENT_SECRET = os.environ.get("GDRIVE_CLIENT_SECRET")
+GDRIVE_REFRESH_TOKEN = os.environ.get("GDRIVE_REFRESH_TOKEN")
 
 
 def load_state():
@@ -60,6 +65,82 @@ def send_mail(subject, body, attachment_path=None):
         server.send_message(msg)
 
 
+# ---------- Google Drive ----------
+def drive_enabled():
+    return all([GDRIVE_CLIENT_ID, GDRIVE_CLIENT_SECRET, GDRIVE_REFRESH_TOKEN])
+
+
+def drive_token():
+    r = requests.post(
+        "https://oauth2.googleapis.com/token",
+        data={
+            "client_id": GDRIVE_CLIENT_ID,
+            "client_secret": GDRIVE_CLIENT_SECRET,
+            "refresh_token": GDRIVE_REFRESH_TOKEN,
+            "grant_type": "refresh_token",
+        },
+        timeout=60,
+    )
+    r.raise_for_status()
+    return r.json()["access_token"]
+
+
+def drive_folder(token):
+    headers = {"Authorization": f"Bearer {token}"}
+    q = (
+        f"name='{DRIVE_FOLDER_NAME}' and "
+        "mimeType='application/vnd.google-apps.folder' and trashed=false"
+    )
+    r = requests.get(
+        "https://www.googleapis.com/drive/v3/files",
+        headers=headers,
+        params={"q": q, "fields": "files(id)"},
+        timeout=60,
+    )
+    r.raise_for_status()
+    files = r.json().get("files", [])
+    if files:
+        return files[0]["id"]
+    r = requests.post(
+        "https://www.googleapis.com/drive/v3/files",
+        headers=headers,
+        json={"name": DRIVE_FOLDER_NAME, "mimeType": "application/vnd.google-apps.folder"},
+        timeout=60,
+    )
+    r.raise_for_status()
+    return r.json()["id"]
+
+
+def upload_to_drive(path, filename):
+    token = drive_token()
+    folder_id = drive_folder(token)
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json; charset=UTF-8",
+        "X-Upload-Content-Type": "audio/mpeg",
+    }
+    meta = {"name": filename, "parents": [folder_id]}
+    r = requests.post(
+        "https://www.googleapis.com/upload/drive/v3/files"
+        "?uploadType=resumable&fields=id,webViewLink",
+        headers=headers,
+        data=json.dumps(meta),
+        timeout=60,
+    )
+    r.raise_for_status()
+    upload_url = r.headers["Location"]
+    with open(path, "rb") as f:
+        r2 = requests.put(
+            upload_url,
+            data=f,
+            headers={"Content-Type": "audio/mpeg"},
+            timeout=900,
+        )
+    r2.raise_for_status()
+    return r2.json().get("webViewLink")
+# ----------------------------------
+
+
 def download_podcast(url, folder):
     path = os.path.join(folder, "episode.mp3")
     headers = {"User-Agent": "Mozilla/5.0"}
@@ -84,7 +165,7 @@ def compress(path, folder):
     """Re-encode to small mono MP3 (fine for speech) so it fits in email."""
     small = os.path.join(folder, "episode_small.mp3")
     subprocess.run(
-        ["ffmpeg", "-y", "-i", path, "-ac", "1", "-b:a", "48k", small],
+        ["ffmpeg", "-y", "-i", path, "-ac", "1", "-b:a", "32k", small],
         check=True,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -96,6 +177,7 @@ def process_entry(feed, entry):
     title = entry.get("title", "New episode")
     link = entry.get("link", "")
     subject = f"[{feed['name']}] {title}"
+    safe = "".join(c for c in title[:60] if c.isalnum() or c in " -_.,'") or "episode"
 
     with tempfile.TemporaryDirectory() as tmp:
         try:
@@ -109,6 +191,22 @@ def process_entry(feed, entry):
                 path = download_youtube(link, tmp)
 
             size_mb = os.path.getsize(path) / (1024 * 1024)
+
+            # Too big for email -> save the full-quality file to Google Drive
+            if size_mb > MAX_MB and drive_enabled():
+                try:
+                    drive_link = upload_to_drive(path, f"{safe}.mp3")
+                    send_mail(
+                        subject,
+                        "The episode is too big for email, so it was saved to your "
+                        f"Google Drive (folder: {DRIVE_FOLDER_NAME}).\n\n"
+                        f"{drive_link}\n\n{title}\n{link}",
+                    )
+                    return
+                except Exception as e:
+                    print(f"Drive upload failed: {e}")
+
+            # Fallback: compress so it fits in email
             if size_mb > MAX_MB:
                 path = compress(path, tmp)
                 size_mb = os.path.getsize(path) / (1024 * 1024)
@@ -116,8 +214,7 @@ def process_entry(feed, entry):
             if size_mb > MAX_MB:
                 send_mail(subject, f"File is too big for email ({size_mb:.1f} MB).\n{link}")
             else:
-                safe = "".join(c for c in title[:60] if c.isalnum() or c in " -_.,'")
-                final_path = os.path.join(tmp, f"{safe or 'episode'}.mp3")
+                final_path = os.path.join(tmp, f"{safe}.mp3")
                 os.rename(path, final_path)
                 send_mail(subject, f"{title}\n{link}", final_path)
         except Exception as e:
