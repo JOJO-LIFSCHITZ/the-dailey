@@ -75,6 +75,7 @@ def drive_token():
     )
     r.raise_for_status()
     return r.json()["access_token"]
+    return r.json()["access_token"]
 
 
 def drive_folder(token):
