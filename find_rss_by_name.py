@@ -1,14 +1,9 @@
 import os
 import sys
 import requests
-import hashlib
-import time
 
 def search_podcast_by_name(podcast_name):
-    printמחפש פודקאסט בשם: '{podcast_name}'...")
-    
-    # שימוש ב-Podcast Index API החינמי
-    # הערה: אם תרצה, אפשר לרשום מפתחות API אמיתיים, אבל לצורך הדגמה נשתמש בחיפוש פתוח או ב-iTunes Search API החינמי שהוא נוח מאוד לשמות
+    print(f"מחפש פודקאסט בשם: '{podcast_name}'...")
     
     url = f"https://itunes.apple.com/search?term={requests.utils.quote(podcast_name)}&media=podcast&entity=podcast"
     
