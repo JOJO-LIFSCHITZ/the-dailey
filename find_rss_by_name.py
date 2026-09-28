@@ -1,15 +1,38 @@
 import os
 import sys
 import requests
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+
+# הגדרות לשליחת מייל (מומלץ לשמור כ-GitHub Secrets או לעדכן ישירות)
+SENDER_EMAIL = "your-email@gmail.com"
+SENDER_PASSWORD = "your-app-password"  # App Password מתוך חשבון Google
+RECIPIENT_EMAIL = "your-email@gmail.com"
+
+def send_email(subject, body):
+    try:
+        msg = MIMEMultipart()
+        msg['From'] = SENDER_EMAIL
+        msg['To'] = RECIPIENT_EMAIL
+        msg['Subject'] = subject
+        
+        msg.attach(MIMEText(body, 'plain', 'utf-8'))
+        
+        server = smtplib.SMTP('smtp.gmail.com', 587)
+        server.starttls()
+        server.login(SENDER_EMAIL, SENDER_PASSWORD)
+        server.sendmail(SENDER_EMAIL, RECIPIENT_EMAIL, msg.as_string())
+        server.quit()
+        print("המייל נשלח בהצלחה!")
+    except Exception as e:
+        print(f"שגיאה בשליחת המייל: {e}")
 
 def search_podcast_by_name(podcast_name):
     print(f"מחפש פודקאסט בשם: '{podcast_name}'...")
     
     url = f"https://itunes.apple.com/search?term={requests.utils.quote(podcast_name)}&media=podcast&entity=podcast"
-    
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
-    }
+    headers = {"User-Agent": "Mozilla/5.0"}
 
     try:
         response = requests.get(url, headers=headers, timeout=15)
@@ -35,17 +58,16 @@ def search_podcast_by_name(podcast_name):
 
 if __name__ == "__main__":
     query = os.environ.get("PODCAST_NAME")
-    if not query:
-        query = input("הכנס את שם הפודקאסט: ").strip()
-    
     if query:
         feeds = search_podcast_by_name(query)
         if feeds:
-            print(f"\nמצאו {len(feeds)} תוצאות:\n" + "="*50)
+            email_body = f"תוצאות חיפוש עבור הפודקאסט: {query}\n\n"
             for f in feeds:
-                print(f"שם: {f['title']}")
-                print(f"יוצר: {f['artist']}")
-                print(f"RSS: {f['rss']}")
-                print("-" * 50)
+                line = f"שם: {f['title']}\nיוצר: {f['artist']}\nRSS: {f['rss']}\n" + "-"*30 + "\n"
+                print(line)
+                email_body += line
+            
+            # שליחת התוצאות למייל
+            send_email(f"Podcast RSS: {query}", email_body)
         else:
-            print("\nלא נמצאו תוצאות עבור שם זה.")
+            print("לא נמצאו תוצאות.")
