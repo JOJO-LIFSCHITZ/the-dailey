@@ -37,13 +37,6 @@ jobs:
           GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
         run: python podcast_mailer.py
 
-      - name: Upload Local Backup Artifacts
-        uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: podcast-episodes-backup
-          path: downloads/
-
       - name: Save state
         run: |
           git config user.name "bot"
