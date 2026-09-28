@@ -1,8 +1,8 @@
 import json
 import os
 import feedparser
+import requests
 
-# ===== Settings =====
 FEEDS = [
     "https://feeds.simplecast.com/54nAGcIl",
     "https://techblogwriter.libsyn.com/rss",
@@ -21,6 +21,7 @@ FEEDS = [
 ]
 
 STATE_FILE = "seen.json"
+DOWNLOAD_DIR = "podcasts"
 TEST_SEND = os.environ.get("TEST_SEND") == "true"
 
 
@@ -36,11 +37,31 @@ def save_state(state):
         json.dump(state, f, ensure_ascii=False, indent=2)
 
 
+def download_podcast(url, filename):
+    os.makedirs(DOWNLOAD_DIR, exist_ok=True)
+    path = os.path.join(DOWNLOAD_DIR, filename)
+    headers = {"User-Agent": "Mozilla/5.0"}
+    with requests.get(url, headers=headers, stream=True, timeout=180) as r:
+        r.raise_for_status()
+        with open(path, "wb") as f:
+            for chunk in r.iter_content(chunk_size=1024 * 256):
+                f.write(chunk)
+    return path
+
+
 def process_entry(feed_title, entry):
     title = entry.get("title", "New episode")
-    link = entry.get("link", "")
-    print(f"New Episode Found -> [{feed_title}] {title}")
-    print(f"Link: {link}")
+    enclosures = entry.get("enclosures", [])
+    if not enclosures:
+        print(f"No audio file found for: {title}")
+        return
+
+    full_name = f"[{feed_title}] {title}"
+    safe = "".join(c for c in full_name[:100] if c.isalnum() or c in " -_.,'[]():!#") or "episode"
+    filename = f"{safe}.mp3"
+    
+    print(f"Downloading: {filename}")
+    download_podcast(enclosures[0]["href"], filename)
 
 
 def main():
@@ -51,7 +72,6 @@ def main():
 
         parsed = feedparser.parse(feed_url)
         if not parsed.entries:
-            print(f"Feed not working or no entries found for: {feed_url}")
             continue
 
         feed_title = parsed.feed.get("title", "Podcast")
