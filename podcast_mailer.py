@@ -17,6 +17,21 @@ FEEDS = [
         "type": "podcast",
     },
     {
+        "name": "Calcalist",
+        "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCnl6VjqWdAIqbuhPb7XR7LA",
+        "type": "youtube",
+    },
+    {
+        "name": "Fox News",
+        "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCKubKoe1CBw_-n_GXetEQbg",
+        "type": "youtube",
+    },
+    {
+        "name": "Bright Side",
+        "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC4rlAVgAK0SGk-yTfe5PUQw",
+        "type": "youtube",
+    },
+    {
         "name": "Tech Talks Daily",
         "url": "https://techblogwriter.libsyn.com/rss",
         "type": "podcast",
