@@ -30,6 +30,26 @@ FEEDS = [
         "url": "https://feeds.simplecast.com/ZgXQt_UM",
         "type": "podcast",
     },
+    {
+        "name": "BBS",
+        "url": "https://podcasts.files.bbci.co.uk/p02nq0gn.rss",
+        "type": "podcast",
+    },
+    {
+        "name": "The Daily World Brief",
+        "url": "https://feed.podbean.com/dailyworldbrief/feed.xml",
+        "type": "podcast",
+    },
+    {
+        "name": "cbs news",
+        "url": "https://rss.amperwave.net/v2/feed/audacynetwork/4cbf0abf775be3cab2bd61a739939f1b",
+        "type": "podcast",
+    },
+    {
+        "name": "חוץ לארץ",
+        "url": "https://www.omnycontent.com/d/playlist/397b9456-4f75-4509-acff-ac0600b4a6a4/6b5c19f7-a385-49c0-bb95-ad4a0071daea/08535d76-8bf4-4bf2-af8d-ad4a007205a3/podcast.rss",
+        "type": "podcast",
+    },
 ]
 DEFAULT_TO = ""
 DRIVE_FOLDER_NAME = "Podcasts"
