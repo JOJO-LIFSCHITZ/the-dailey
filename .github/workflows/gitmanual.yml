@@ -3,10 +3,10 @@ name: GitManual
 on:
   workflow_dispatch:
     inputs:
-      test:
-        description: "Test latest episode detection now"
-        type: boolean
-        default: false
+      rss_url:
+        description: "הכנס כתובת RSS של הפודקאסט"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -25,6 +25,8 @@ jobs:
         run: pip install feedparser requests
 
       - name: Run script
+        env:
+          RSS_URL: ${{ inputs.rss_url }}
         run: python gitmanual.py
 
       - name: Save state and files
@@ -36,16 +38,20 @@ jobs:
           git add seen.json podcasts/
           git diff --cached --quiet || (git commit -m "Update podcast episodes and state" && git push)
 
-      - name: Zip podcasts folder
+      - name: Zip podcasts folder dynamically
         run: |
-          zip -r podcasts.zip podcasts/
+          # ספירת מספר קבצי ה-MP3 בתיקייה לצורך שיום דינמי (למשל podcast_5.zip, podcast_10.zip)
+          COUNT=$(find podcasts/ -name "*.mp3" | wc -l)
+          ZIP_NAME="podcast_${COUNT}.zip"
+          echo "ZIP_NAME=$ZIP_NAME" >> $GITHUB_ENV
+          zip -r "$ZIP_NAME" podcasts/
 
       - name: Upload to GitHub Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # יצירת Release במידה ואינו קיים
-          gh release create podcast-episodes-release --title "Latest Podcast Episodes" --notes "Accumulated zip archive of recent podcast episodes." || true
+          gh release create podcast-episodes-release --title "Podcast Episodes Archive" --notes "Accumulated zip archives of podcast episodes." || true
           
-          # דריסת קובץ ה-ZIP הישן בחדש המעודכנת שמכילה את הפרקים המצטברים
-          gh release upload podcast-episodes-release podcasts.zip --clobber
+          # העלאת קובץ ה-ZIP הדינמי ל-Release
+          gh release upload podcast-episodes-release "${{ env.ZIP_NAME }}" --clobber
