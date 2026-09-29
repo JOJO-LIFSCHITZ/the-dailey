@@ -33,14 +33,23 @@ jobs:
         run: |
           git config user.name "bot"
           git config user.email "bot@users.noreply.github.com"
-          # מחיקת קבצים גדולים מתיקיית הגיט בלבד למניעת חריגת מגבלה
-          find podcasts/ -type f -size +95M -exec rm -f {} +
-          git add seen.json podcasts/
-          git diff --cached --quiet || (git commit -m "Update podcast episodes and state" && git push)
+          
+          # מחיקת קבצים גדולים מ-45MB למניעת קריסת שרת
+          find podcasts/ -type f -size +45M -exec rm -f {} +
+          
+          # הוספת קובץ המצב החדש ותיקיית הפודקאסטים
+          git add gitmanual_seen.json podcasts/
+          
+          # ניסיון לבצע Commit ו-Push עם מנגנון ניסיון חוזר (עד 3 ניסיונות במקרה של שגיאת שרת)
+          git diff --cached --quiet || (
+            git commit -m "Update podcast episodes and state" && 
+            for i in {1..3}; do 
+              git push && break || sleep 5; 
+            done
+          )
 
       - name: Zip podcasts folder dynamically
         run: |
-          # שימוש בשם הפודקאסט שחלצנו מראש ובכמות הקבצים ליצירת שם ה-ZIP
           COUNT=$(find podcasts/ -name "*.mp3" | wc -l)
           SAFE_SLUG="${PODCAST_SLUG:-podcast}"
           ZIP_NAME="${SAFE_SLUG}_${COUNT}.zip"
@@ -52,8 +61,5 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ZIP_NAME: ${{ env.ZIP_NAME }}
         run: |
-          # יצירת Release במידה ואינו קיים
           gh release create podcast-episodes-release --title "Podcast Episodes Archive" --notes "Accumulated zip archives of podcast episodes." || true
-          
-          # העלאת קובץ ה-ZIP הדינמי ל-Release
           gh release upload podcast-episodes-release "$ZIP_NAME" --clobber
