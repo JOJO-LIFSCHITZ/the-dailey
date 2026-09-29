@@ -9,24 +9,19 @@ STATE_FILE = "seen.json"
 EPISODES_PER_RUN = 5
 DOWNLOAD_DIR = "podcasts"
 
-
 def load_state():
     if os.path.exists(STATE_FILE):
         with open(STATE_FILE, "r", encoding="utf-8") as f:
             return json.load(f)
     return {}
 
-
 def save_state(state):
     with open(STATE_FILE, "w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False, indent=2)
 
-
 def sanitize_filename(name):
-    # החלפת סוגריים מרובעים בגרשיים והסרת תווי מערכת אסורים
     cleaned = name.replace("[", "'").replace("]", "'").replace(":", "")
     return re.sub(r'[\\/*?:"<>|]', "", cleaned).strip() or "podcast_episode"
-
 
 def download_podcast(url, filename, folder):
     os.makedirs(folder, exist_ok=True)
@@ -39,7 +34,6 @@ def download_podcast(url, filename, folder):
                 f.write(chunk)
     return path
 
-
 def main():
     rss_url = os.environ.get("RSS_URL")
     if not rss_url:
@@ -49,7 +43,7 @@ def main():
     state = load_state()
     os.makedirs(DOWNLOAD_DIR, exist_ok=True)
     
-    print(בודק את הפיד: {rss_url})
+    print(f"בודק את הפיד: {rss_url}")
     parsed = feedparser.parse(rss_url)
     if not parsed.entries:
         print("לא נמצאו פרקים בפיד.")
@@ -92,7 +86,6 @@ def main():
 
     state[rss_url] = list(seen)
     save_state(state)
-
 
 if __name__ == "__main__":
     main()
