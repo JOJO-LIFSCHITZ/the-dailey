@@ -5,7 +5,7 @@ import feedparser
 import requests
 
 # ===== הגדרות =====
-STATE_FILE = "seen.json"
+STATE_FILE = "gitmanual_seen.json"  # שנוי שם קובץ המצב
 EPISODES_PER_RUN = 5
 DOWNLOAD_DIR = "podcasts"
 
@@ -51,14 +51,13 @@ def main():
 
     feed_title = parsed.feed.get("title", "Podcast")
     
-    # חילוץ שתי המילים הראשונות ויצירת Slug (למשל: "Fox News" יהפוך ל-"fox-news")
+    # חילוץ שתי המילים הראשונות ויצירת Slug
     words = feed_title.strip().split()[:2]
     slug = "-".join(words).lower()
     slug = re.sub(r'[^a-z0-9\-]', '', slug)
     if not slug:
         slug = "podcast"
         
-    # שמירת ה-Slug למשתני הסביבה של GitHub Actions
     github_env = os.environ.get("GITHUB_ENV")
     if github_env:
         with open(github_env, "a", encoding="utf-8") as env_file:
@@ -83,7 +82,7 @@ def main():
             enclosures = entry.get("enclosures", [])
             
             if not enclosures:
-                seen.add(eid)
+                # אין קובץ שמע, אין מה להוריד (לא שומרים כ-seen כדי לא לפספס אם יתווסף בהמשך)
                 continue
 
             audio_url = enclosures[0].get("href")
@@ -92,11 +91,14 @@ def main():
 
             print(f"מוריד: {filename}")
             try:
+                # ההורדה מתבצעת; אם תזרק שגיאה, היא לא תיכנס ל-seen
                 download_podcast(audio_url, filename, DOWNLOAD_DIR)
+                
+                # שומרים כנקצֶה רק לאחר הצלחה מלאה של ההורדה
                 seen.add(eid)
                 downloaded_count += 1
             except Exception as e:
-                print(f"שגיאה בהורדת {filename}: {e}")
+                print(f"שגיאה בהורדת {filename}: {e} - הפרק לא יסומן כנקרא וינוסה שוב בריצה הבאה.")
 
     state[rss_url] = list(seen)
     save_state(state)
