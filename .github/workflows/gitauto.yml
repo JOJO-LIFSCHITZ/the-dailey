@@ -40,12 +40,12 @@ jobs:
           git add seen.json podcasts/
           git diff --cached --quiet || (git commit -m "Add podcast episodes and update state" && git push)
 
-      - name: Upload or Update Release with Podcasts
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: podcast-episodes-release
-          name: "Latest Podcast Episodes"
-          body: "Automatic release containing the latest downloaded podcast episodes."
-          files: podcasts/*
+      - name: Upload to GitHub Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # יוצר את ה-Release אם הוא לא קיים, ואם הוא כבר קיים ממשיך הלאה
+          gh release create podcast-episodes-release --title "Latest Podcast Episodes" --notes "Automatic release containing the latest downloaded podcast episodes." || true
+          
+          # מעלה את כל הקבצים ומחליף קבצים קיימים במידת הצורך
+          gh release upload podcast-episodes-release podcasts/* --clobber
