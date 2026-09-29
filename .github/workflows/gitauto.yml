@@ -40,17 +40,18 @@ jobs:
           git add seen.json podcasts/
           git diff --cached --quiet || (git commit -m "Add podcast episodes and update state" && git push)
 
-      - name: Zip podcasts folder
+      - name: Zip podcasts folder with date
         run: |
-          zip -r podcasts.zip podcasts/
+          TODAY=$(date +'%Y-%m-%d')
+          zip -r "podcasts-$TODAY.zip" podcasts/
 
       - name: Upload to GitHub Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # מוחק את ה-Release הישן (אם קיים) כדי להתחיל נקי כל פעם, או יוצר חדש
-          gh release delete podcast-episodes-release --yes || true
-          git push --delete origin podcast-episodes-release || true
+          # יוצר את ה-Release אם הוא לא קיים
+          gh release create podcast-episodes-release --title "Daily Podcast Archives" --notes "Daily automated archives of downloaded podcast episodes." || true
           
-          # יצירת Release חדש עם קובץ ה-ZIP המרוכז
-          gh release create podcast-episodes-release podcasts.zip --title "Latest Podcast Episodes" --notes "All latest podcast episodes zipped for easy downloading."
+          # מעלה את קובץ ה-ZIP של היום הנוכחי בלי למחוק את הקבצים של הימים הקודמים
+          TODAY=$(date +'%Y-%m-%d')
+          gh release upload podcast-episodes-release "podcasts-$TODAY.zip" --clobber
