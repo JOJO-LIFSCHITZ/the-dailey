@@ -19,5 +19,12 @@
     "https://api.spreaker.com/episode/71746941",
     "https://api.spreaker.com/episode/73190487",
     "https://api.spreaker.com/episode/72175479"
+  ],
+  "https://media.rss.com/pplpod/feed.xml": [
+    "7e736569-52c6-4880-889a-a4e71b1432bd",
+    "9c6239dd-ea76-4d95-b1cb-b18da34fb29f",
+    "777529a5-affc-4a9d-97d1-e0b15ebf67c6",
+    "16cc084e-d60a-4411-a604-58e55896474c",
+    "dac5cd77-6ee8-4837-8beb-05e922e38598"
   ]
 }
