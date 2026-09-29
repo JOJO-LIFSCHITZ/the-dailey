@@ -7,10 +7,28 @@ on:
         description: 'הכנס כתובת RSS של הפודקאסט'
         required: true
         type: string
+      episodes_per_run:
+        description: 'כמה פרקים להוריד'
+        required: true
+        type: choice
+        default: '5'
+        options:
+          - '5'
+          - '10'
+          - '15'
+          - '20'
+          - '30'
+          - '40'
+          - '100'
+
+# נדרש כדי לשמור את manual_seen.json חזרה לריפו
+permissions:
+  contents: write
 
 jobs:
   run-manual-downloader:
     runs-on: ubuntu-latest
+    timeout-minutes: 360   # המקסימום של גיטהאב לג'וב אחד
 
     steps:
       - name: Checkout repository
@@ -27,8 +45,10 @@ jobs:
           pip install feedparser requests
 
       - name: Run Manual Downloader
+        timeout-minutes: 340   # קצר מהג'וב, כדי שנספיק לשמור מצב גם אם נחתך
         env:
           RSS_URL: ${{ inputs.rss_url }}
+          EPISODES_PER_RUN: ${{ inputs.episodes_per_run }}
           GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
           GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
           GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
@@ -36,6 +56,7 @@ jobs:
           python3 manual_downloader.py
 
       - name: Commit updated manual history
+        if: always()   # שומר את המצב גם אם ההרצה נכשלה או נחתכה
         uses: stefanzweifel/git-auto-commit-action@v5
         with:
           commit_message: "Update manual download history [skip ci]"
