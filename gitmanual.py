@@ -50,6 +50,20 @@ def main():
         return
 
     feed_title = parsed.feed.get("title", "Podcast")
+    
+    # חילוץ שתי המילים הראשונות ויצירת Slug (למשל: "Fox News" יהפוך ל-"fox-news")
+    words = feed_title.strip().split()[:2]
+    slug = "-".join(words).lower()
+    slug = re.sub(r'[^a-z0-9\-]', '', slug)
+    if not slug:
+        slug = "podcast"
+        
+    # שמירת ה-Slug למשתני הסביבה של GitHub Actions
+    github_env = os.environ.get("GITHUB_ENV")
+    if github_env:
+        with open(github_env, "a", encoding="utf-8") as env_file:
+            env_file.write(f"PODCAST_SLUG={slug}\n")
+
     seen = set(state.get(rss_url, []))
     
     entries = parsed.entries
