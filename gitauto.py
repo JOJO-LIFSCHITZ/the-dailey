@@ -19,7 +19,6 @@ FEEDS = [
     "https://feeds.simplecast.com/qm_9xx0g",
     "https://feeds.simplecast.com/JZSQrle9",
     "https://feeds.megaphone.fm/WWO7410387571",
-
 ]
 
 STATE_FILE = "seen.json"
@@ -59,7 +58,6 @@ def process_entry(feed_title, entry):
         return
 
     full_name = f"{feed_title} - {title}"
-    # החלפת הסוגריים המרובעים בגרשיים בתווים המותרים בשם הקובץ
     safe = "".join(c for c in full_name[:100] if c.isalnum() or c in " -_.,()'") or "episode"
     filename = f"{safe}.mp3"
     
