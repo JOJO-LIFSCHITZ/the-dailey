@@ -40,12 +40,17 @@ jobs:
           git add seen.json podcasts/
           git diff --cached --quiet || (git commit -m "Add podcast episodes and update state" && git push)
 
+      - name: Zip podcasts folder
+        run: |
+          zip -r podcasts.zip podcasts/
+
       - name: Upload to GitHub Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # יוצר את ה-Release אם הוא לא קיים, ואם הוא כבר קיים ממשיך הלאה
-          gh release create podcast-episodes-release --title "Latest Podcast Episodes" --notes "Automatic release containing the latest downloaded podcast episodes." || true
+          # מוחק את ה-Release הישן (אם קיים) כדי להתחיל נקי כל פעם, או יוצר חדש
+          gh release delete podcast-episodes-release --yes || true
+          git push --delete origin podcast-episodes-release || true
           
-          # מעלה את כל הקבצים ומחליף קבצים קיימים במידת הצורך
-          gh release upload podcast-episodes-release podcasts/* --clobber
+          # יצירת Release חדש עם קובץ ה-ZIP המרוכז
+          gh release create podcast-episodes-release podcasts.zip --title "Latest Podcast Episodes" --notes "All latest podcast episodes zipped for easy downloading."
