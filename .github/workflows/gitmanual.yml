@@ -40,18 +40,20 @@ jobs:
 
       - name: Zip podcasts folder dynamically
         run: |
-          # ספירת מספר קבצי ה-MP3 בתיקייה לצורך שיום דינמי (למשל podcast_5.zip, podcast_10.zip)
+          # שימוש בשם הפודקאסט שחלצנו מראש ובכמות הקבצים ליצירת שם ה-ZIP
           COUNT=$(find podcasts/ -name "*.mp3" | wc -l)
-          ZIP_NAME="podcast_${COUNT}.zip"
+          SAFE_SLUG="${PODCAST_SLUG:-podcast}"
+          ZIP_NAME="${SAFE_SLUG}_${COUNT}.zip"
           echo "ZIP_NAME=$ZIP_NAME" >> $GITHUB_ENV
           zip -r "$ZIP_NAME" podcasts/
 
       - name: Upload to GitHub Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ZIP_NAME: ${{ env.ZIP_NAME }}
         run: |
           # יצירת Release במידה ואינו קיים
           gh release create podcast-episodes-release --title "Podcast Episodes Archive" --notes "Accumulated zip archives of podcast episodes." || true
           
           # העלאת קובץ ה-ZIP הדינמי ל-Release
-          gh release upload podcast-episodes-release "${{ env.ZIP_NAME }}" --clobber
+          gh release upload podcast-episodes-release "$ZIP_NAME" --clobber
