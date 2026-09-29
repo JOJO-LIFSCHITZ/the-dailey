@@ -57,7 +57,12 @@ def process_entry(feed_title, entry):
         print(f"No audio file found for: {title}")
         return
 
-    full_name = f"{feed_title} - {title}"
+    # המרת סוגריים מרובעים לגרשיים והסרת נקודתיים
+    cleaned_feed = feed_title.replace("[", "'").replace("]", "'").replace(":", "")
+    cleaned_title = title.replace("[", "'").replace("]", "'").replace(":", "")
+
+    full_name = f"{cleaned_feed} - {cleaned_title}"
+    # סינון תווים המותרים בשם הקובץ
     safe = "".join(c for c in full_name[:100] if c.isalnum() or c in " -_.,()'") or "episode"
     filename = f"{safe}.mp3"
     
