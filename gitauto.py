@@ -18,6 +18,8 @@ FEEDS = [
     "https://www.spreaker.com/show/6951904/episodes/feed",
     "https://feeds.simplecast.com/qm_9xx0g",
     "https://feeds.simplecast.com/JZSQrle9",
+    "https://feeds.megaphone.fm/WWO7410387571",
+
 ]
 
 STATE_FILE = "seen.json"
