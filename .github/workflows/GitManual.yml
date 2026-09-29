@@ -1,0 +1,51 @@
+name: GitManual
+
+on:
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "Test latest episode detection now"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install feedparser requests
+
+      - name: Run script
+        run: python gitmanual.py
+
+      - name: Save state and files
+        run: |
+          git config user.name "bot"
+          git config user.email "bot@users.noreply.github.com"
+          # מחיקת קבצים גדולים מתיקיית הגיט בלבד למניעת חריגת מגבלה
+          find podcasts/ -type f -size +95M -exec rm -f {} +
+          git add seen.json podcasts/
+          git diff --cached --quiet || (git commit -m "Update podcast episodes and state" && git push)
+
+      - name: Zip podcasts folder
+        run: |
+          zip -r podcasts.zip podcasts/
+
+      - name: Upload to GitHub Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # יצירת Release במידה ואינו קיים
+          gh release create podcast-episodes-release --title "Latest Podcast Episodes" --notes "Accumulated zip archive of recent podcast episodes." || true
+          
+          # דריסת קובץ ה-ZIP הישן בחדש המעודכנת שמכילה את הפרקים המצטברים
+          gh release upload podcast-episodes-release podcasts.zip --clobber
