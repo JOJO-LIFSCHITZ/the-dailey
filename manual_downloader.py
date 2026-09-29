@@ -8,7 +8,10 @@ import requests
 # ===== הגדרות =====
 DRIVE_FOLDER_NAME = "temp pod"
 STATE_FILE = "manual_seen.json"
-EPISODES_PER_RUN = 5
+
+ALLOWED_COUNTS = (5, 10, 15, 20, 30, 40, 100)
+DEFAULT_COUNT = 5
+SETTINGS_KEY = "__settings__"  # מפתח שמור בקובץ המצב לשמירת ההגדרות
 
 GDRIVE_CLIENT_ID = os.environ.get("GDRIVE_CLIENT_ID")
 GDRIVE_CLIENT_SECRET = os.environ.get("GDRIVE_CLIENT_SECRET")
@@ -25,6 +28,35 @@ def load_state():
 def save_state(state):
     with open(STATE_FILE, "w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False, indent=2)
+
+
+def choose_episode_count(state):
+    """בחירת כמות פרקים: 5 / 10 / 15. הבחירה האחרונה נשמרת כברירת מחדל."""
+    saved = state.get(SETTINGS_KEY, {}).get("episodes_per_run", DEFAULT_COUNT)
+    if saved not in ALLOWED_COUNTS:
+        saved = DEFAULT_COUNT
+
+    # אפשר לקבוע גם דרך משתנה סביבה (שימושי בהרצה אוטומטית)
+    env_value = os.environ.get("EPISODES_PER_RUN", "").strip()
+    if env_value:
+        if env_value.isdigit() and int(env_value) in ALLOWED_COUNTS:
+            return int(env_value)
+        print(f"ערך לא תקין ב-EPISODES_PER_RUN: {env_value}. משתמש בברירת המחדל ({saved}).")
+        return saved
+
+    options = " / ".join(str(n) for n in ALLOWED_COUNTS)
+    try:
+        raw = input(f"כמה פרקים להוריד? ({options}) [ברירת מחדל: {saved}]: ").strip()
+    except EOFError:
+        return saved
+
+    if not raw:
+        return saved
+    if raw.isdigit() and int(raw) in ALLOWED_COUNTS:
+        return int(raw)
+
+    print(f"בחירה לא תקינה. משתמש בברירת המחדל ({saved}).")
+    return saved
 
 
 # ---------- Google Drive API ----------
@@ -129,6 +161,13 @@ def process_manual_download():
         return
 
     state = load_state()
+
+    # בחירת כמות הפרקים ושמירתה לפעם הבאה
+    episodes_per_run = choose_episode_count(state)
+    state[SETTINGS_KEY] = {"episodes_per_run": episodes_per_run}
+    save_state(state)
+
+    # רשימת הפרקים שכבר הורדו (הזיכרון נשמר כמו קודם)
     seen = set(state.get(rss_url, []))
 
     print(f"\nקורא את ה-RSS: {rss_url}")
@@ -149,7 +188,7 @@ def process_manual_download():
         if eid and eid not in seen:
             unseen_entries.append((eid, entry))
 
-    to_process = unseen_entries[:EPISODES_PER_RUN]
+    to_process = unseen_entries[:episodes_per_run]
     if not to_process:
         print("כל הפרקים הזמינים בפיד כבר הורדו בעבר!")
         return
