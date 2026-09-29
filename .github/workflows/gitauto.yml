@@ -35,13 +35,8 @@ jobs:
         run: |
           git config user.name "bot"
           git config user.email "bot@users.noreply.github.com"
-          
-          # יצירת התיקייה במידה ואינה קיימת כדי למנוע שגיאה
           mkdir -p podcasts
-          
-          # מניעת שגיאת 100MB: מחיקת קבצים שגדולים מ-95MB מתיקיית הגיט בלבד
           find podcasts/ -type f -size +95M -exec rm -f {} + || true
-          
           git add seen.json podcasts/
           git diff --cached --quiet || (git commit -m "Add podcast episodes and update state" && git push)
 
@@ -54,10 +49,10 @@ jobs:
       - name: Upload to GitHub Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          run: |
-            # יוצר את ה-Release אם הוא לא קיים
-            gh release create podcast-episodes-release --title "Daily Podcast Archives" --notes "Daily automated archives of downloaded podcast episodes." || true
-            
-            # מעלה את קובץ ה-ZIP של היום הנוכחי בלי למחוק את הקבצים של הימים הקודמים
-            TODAY=$(date +'%Y-%m-%d')
-            gh release upload podcast-episodes-release "podcasts-$TODAY.zip" --clobber
+        run: |
+          # יוצר את ה-Release אם הוא לא קיים
+          gh release create podcast-episodes-release --title "Daily Podcast Archives" --notes "Daily automated archives of downloaded podcast episodes." || true
+          
+          # מעלה את קובץ ה-ZIP של היום הנוכחי בלי למחוק את הקבצים של הימים הקודמים
+          TODAY=$(date +'%Y-%m-%d')
+          gh release upload podcast-episodes-release "podcasts-$TODAY.zip" --clobber
