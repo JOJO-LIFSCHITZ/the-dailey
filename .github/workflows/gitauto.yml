@@ -21,6 +21,8 @@ concurrency:
 env:
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   RELEASE_TAG: podcast-episodes-release
+  MAX_ASSETS: 900     # כשמגיעים למספר הזה של קבצים ב-Release...
+  DELETE_COUNT: 100   # ...מוחקים את הקבצים הכי ישנים בכמות הזו
 
 jobs:
   run:
@@ -124,15 +126,35 @@ jobs:
         run: |
           gh release upload "$RELEASE_TAG" out/*.zip --clobber
 
+          RELEASE_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" -q .id)
+          echo "RELEASE_ID=$RELEASE_ID" >> "$GITHUB_ENV"
+
           # מוחקים חלקים ישנים של היום שכבר לא רלוונטיים (למשל אם עברנו מקובץ אחד לכמה חלקים)
-          gh release view "$RELEASE_TAG" --json assets -q '.assets[].name' \
-            | grep -E "^podcasts-${TODAY}(-part[0-9]+)?\.zip$" \
-            | while read -r name; do
-                if [ ! -f "out/$name" ]; then
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" \
+            -q '.[] | [.id, .name] | @tsv' \
+            | while IFS=$'\t' read -r id name; do
+                if [[ "$name" =~ ^podcasts-${TODAY}(-part[0-9]+)?\.zip$ ]] && [ ! -f "out/$name" ]; then
                   echo "Removing stale asset: $name"
-                  gh release delete-asset "$RELEASE_TAG" "$name" -y
+                  gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id"
                 fi
               done
+
+      - name: Trim oldest assets when near the limit
+        if: steps.check.outputs.has_new == 'true'
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" \
+            -q '.[] | "\(.created_at)\t\(.id)\t\(.name)"' | sort > assets.tsv
+
+          COUNT=$(wc -l < assets.tsv)
+          echo "Release currently has $COUNT assets (limit trigger: $MAX_ASSETS)"
+
+          if [ "$COUNT" -ge "$MAX_ASSETS" ]; then
+            echo "Deleting the $DELETE_COUNT oldest assets..."
+            head -n "$DELETE_COUNT" assets.tsv | while IFS=$'\t' read -r _ id name; do
+              echo "Deleting: $name"
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id"
+            done
+          fi
 
       # שומרים את המצב רק אחרי שההעלאה הצליחה, כדי שפרק לא ייחשב "נראה" אם הוא לא הועלה
       - name: Save state
