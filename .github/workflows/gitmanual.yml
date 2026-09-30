@@ -7,6 +7,19 @@ on:
         description: "הכנס כתובת RSS של הפודקאסט"
         required: true
         type: string
+      episodes_per_run:
+        description: "כמה פרקים להוריד"
+        required: true
+        type: choice
+        default: "5"
+        options:
+          - "5"
+          - "10"
+          - "15"
+          - "20"
+          - "30"
+          - "40"
+          - "100"
 
 permissions:
   contents: write
@@ -27,6 +40,7 @@ jobs:
       - name: Run script
         env:
           RSS_URL: ${{ inputs.rss_url }}
+          EPISODES_PER_RUN: ${{ inputs.episodes_per_run }}
         run: python gitmanual.py
 
       - name: Save state and files
