@@ -6,8 +6,23 @@ import requests
 
 # ===== הגדרות =====
 STATE_FILE = "gitmanual_seen.json"  # שנוי שם קובץ המצב
-EPISODES_PER_RUN = 5
 DOWNLOAD_DIR = "podcasts"
+
+ALLOWED_COUNTS = (5, 10, 15, 20, 30, 40, 100)
+DEFAULT_COUNT = 5
+
+
+def get_episodes_per_run():
+    """כמות הפרקים מגיעה מהטופס בגיטהאב (EPISODES_PER_RUN). ערך לא תקין -> ברירת מחדל."""
+    value = os.environ.get("EPISODES_PER_RUN", "").strip()
+    if value.isdigit() and int(value) in ALLOWED_COUNTS:
+        return int(value)
+    if value:
+        print(f"ערך לא תקין ב-EPISODES_PER_RUN: {value}. משתמש בברירת המחדל ({DEFAULT_COUNT}).")
+    return DEFAULT_COUNT
+
+
+EPISODES_PER_RUN = get_episodes_per_run()
 
 def load_state():
     if os.path.exists(STATE_FILE):
@@ -44,6 +59,7 @@ def main():
     os.makedirs(DOWNLOAD_DIR, exist_ok=True)
     
     print(f"בודק את הפיד: {rss_url}")
+    print(f"כמות פרקים להורדה בהרצה זו: {EPISODES_PER_RUN}")
     parsed = feedparser.parse(rss_url)
     if not parsed.entries:
         print("לא נמצאו פרקים בפיד.")
