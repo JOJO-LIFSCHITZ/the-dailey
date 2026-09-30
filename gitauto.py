@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import feedparser
@@ -30,6 +31,8 @@ FEEDS = [
 STATE_FILE = "seen.json"
 DOWNLOAD_DIR = "podcasts"
 TEST_SEND = os.environ.get("TEST_SEND") == "true"
+MAX_SEEN_PER_FEED = 1000
+HEADERS = {"User-Agent": "Mozilla/5.0"}
 
 
 def load_state():
@@ -47,21 +50,30 @@ def save_state(state):
 def download_podcast(url, filename):
     os.makedirs(DOWNLOAD_DIR, exist_ok=True)
     path = os.path.join(DOWNLOAD_DIR, filename)
-    headers = {"User-Agent": "Mozilla/5.0"}
-    with requests.get(url, headers=headers, stream=True, timeout=180) as r:
-        r.raise_for_status()
-        with open(path, "wb") as f:
-            for chunk in r.iter_content(chunk_size=1024 * 256):
-                f.write(chunk)
+    tmp = path + ".part"
+    try:
+        with requests.get(url, headers=HEADERS, stream=True, timeout=180) as r:
+            r.raise_for_status()
+            with open(tmp, "wb") as f:
+                for chunk in r.iter_content(chunk_size=1024 * 256):
+                    f.write(chunk)
+        # שינוי שם רק אחרי הורדה מלאה, כך שקובץ חלקי לעולם לא ייכנס לארכיון
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
     return path
 
 
 def process_entry(feed_title, entry):
+    """מחזיר True אם הפרק טופל (הורד או שאין בו אודיו), False אם ההורדה נכשלה."""
     title = entry.get("title", "New episode")
     enclosures = entry.get("enclosures", [])
     if not enclosures:
         print(f"No audio file found for: {title}")
-        return
+        return True
+
+    href = enclosures[0]["href"]
 
     # המרת סוגריים מרובעים לגרשיים והסרת נקודתיים
     cleaned_feed = feed_title.replace("[", "'").replace("]", "'").replace(":", "")
@@ -71,12 +83,27 @@ def process_entry(feed_title, entry):
     # סינון תווים המותרים בשם הקובץ
     safe = "".join(c for c in full_name[:100] if c.isalnum() or c in " -_.,()'") or "episode"
     filename = f"{safe}.mp3"
-    
+
+    # מניעת דריסה אם יש שני פרקים עם אותו שם בהרצה הזו
+    if os.path.exists(os.path.join(DOWNLOAD_DIR, filename)):
+        short = hashlib.md5(href.encode("utf-8")).hexdigest()[:6]
+        filename = f"{safe} ({short}).mp3"
+
     print(f"Downloading: {filename}")
     try:
-        download_podcast(enclosures[0]["href"], filename)
+        download_podcast(href, filename)
+        return True
     except Exception as e:
         print(f"Failed to download {filename}: {e}")
+        return False
+
+
+def merge_ids(current_ids, old_ids, seen):
+    """שומר את הסדר של הפיד, כדי שקובץ המצב לא ישתנה סתם בכל הרצה."""
+    current_set = set(current_ids)
+    ordered = [i for i in current_ids if i in seen]
+    ordered += [i for i in old_ids if i not in current_set]
+    return ordered[:MAX_SEEN_PER_FEED]
 
 
 def main():
@@ -85,7 +112,7 @@ def main():
         if not feed_url.strip():
             continue
 
-        parsed = feedparser.parse(feed_url)
+        parsed = feedparser.parse(feed_url, agent=HEADERS["User-Agent"])
         if not parsed.entries:
             continue
 
@@ -95,19 +122,22 @@ def main():
 
         if TEST_SEND and entries:
             process_entry(feed_title, entries[0])
-            state.setdefault(feed_url, ids)
+            state.setdefault(feed_url, [i for i in ids if i])
             continue
 
         if feed_url not in state:
-            state[feed_url] = ids
+            state[feed_url] = [i for i in ids if i]
             continue
 
-        seen = set(state[feed_url])
+        old_ids = state[feed_url]
+        seen = set(old_ids)
         for entry, eid in reversed(list(zip(entries, ids))):
-            if eid not in seen:
-                process_entry(feed_title, entry)
+            if not eid or eid in seen:
+                continue
+            # רק פרק שהורד בהצלחה נחשב "נראה". אם נכשל, ננסה שוב בהרצה הבאה
+            if process_entry(feed_title, entry):
                 seen.add(eid)
-        state[feed_url] = list(seen)
+        state[feed_url] = merge_ids([i for i in ids if i], old_ids, seen)
 
     save_state(state)
 
