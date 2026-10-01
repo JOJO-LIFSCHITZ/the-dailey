@@ -6,7 +6,7 @@ import requests
 
 # ===== הגדרות =====
 STATE_FILE = "gitmanual_seen.json"  # שנוי שם קובץ המצב
-DOWNLOAD_DIR = "podcasts"
+DOWNLOAD_DIR = "gitmanual_podcasts"  # תיקייה ייעודית רק לסקריפט הזה
 
 ALLOWED_COUNTS = (5, 10, 15, 20, 30, 40, 100)
 DEFAULT_COUNT = 5
