@@ -49,10 +49,10 @@ jobs:
           git config user.email "bot@users.noreply.github.com"
           
           # מחיקת קבצים גדולים מ-45MB למניעת קריסת שרת
-          find podcasts/ -type f -size +45M -exec rm -f {} +
+          find gitmanual_podcasts/ -type f -size +45M -exec rm -f {} +
           
           # הוספת קובץ המצב החדש ותיקיית הפודקאסטים
-          git add gitmanual_seen.json podcasts/
+          git add gitmanual_seen.json gitmanual_podcasts/
           
           # ניסיון לבצע Commit ו-Push עם מנגנון ניסיון חוזר (עד 3 ניסיונות במקרה של שגיאת שרת)
           git diff --cached --quiet || (
@@ -64,11 +64,11 @@ jobs:
 
       - name: Zip podcasts folder dynamically
         run: |
-          COUNT=$(find podcasts/ -name "*.mp3" | wc -l)
+          COUNT=$(find gitmanual_podcasts/ -name "*.mp3" | wc -l)
           SAFE_SLUG="${PODCAST_SLUG:-podcast}"
           ZIP_NAME="${SAFE_SLUG}_${COUNT}.zip"
           echo "ZIP_NAME=$ZIP_NAME" >> $GITHUB_ENV
-          zip -r "$ZIP_NAME" podcasts/
+          zip -r "$ZIP_NAME" gitmanual_podcasts/
 
       - name: Upload to GitHub Release
         env:
