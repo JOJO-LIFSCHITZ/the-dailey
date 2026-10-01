@@ -20,6 +20,11 @@ on:
           - '30'
           - '40'
           - '100'
+      episode_number:
+        description: 'מספר פרק ספציפי (אופציונלי). אם ריק או לא קיים - יורד האחרון'
+        required: false
+        type: string
+        default: ''
 
 # נדרש כדי לשמור את manual_seen.json חזרה לריפו
 permissions:
@@ -49,6 +54,7 @@ jobs:
         env:
           RSS_URL: ${{ inputs.rss_url }}
           EPISODES_PER_RUN: ${{ inputs.episodes_per_run }}
+          EPISODE_NUMBER: ${{ inputs.episode_number }}
           GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
           GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
           GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
