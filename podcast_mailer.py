@@ -36,7 +36,7 @@ FEEDS = [
 
 DEFAULT_TO = ""
 # תיקייה ייעודית רק לסקריפט הזה (שונה מהתיקייה "Podcasts" של הקוד השני)
-DRIVE_FOLDER_NAME = "Podcast Mailer Episodes"
+DRIVE_FOLDER_NAME = "Podcast"
 # ====================
 
 STATE_FILE = "seen.json"
