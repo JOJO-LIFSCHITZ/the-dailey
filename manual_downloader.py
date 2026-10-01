@@ -6,7 +6,7 @@ import feedparser
 import requests
 
 # ===== הגדרות =====
-DRIVE_FOLDER_NAME = "temp pod"
+DRIVE_FOLDER_NAME = "temp pod"   # התיקייה הראשית
 STATE_FILE = "manual_seen.json"
 
 ALLOWED_COUNTS = (5, 10, 15, 20, 30, 40, 100)
@@ -124,12 +124,21 @@ def drive_token():
     return r.json()["access_token"]
 
 
-def drive_folder(token, folder_name=DRIVE_FOLDER_NAME):
+def _escape_query(value):
+    """בריחה לערך בתוך שאילתת Drive (שמות עם גרש וכו')."""
+    return value.replace("\\", "\\\\").replace("'", "\\'")
+
+
+def drive_folder(token, folder_name, parent_id=None):
+    """מחזיר מזהה תיקייה לפי שם (ובתוך תיקיית אב אם ניתנה). יוצר אם לא קיימת."""
     headers = {"Authorization": f"Bearer {token}"}
     q = (
-        f"name='{folder_name}' and "
+        f"name='{_escape_query(folder_name)}' and "
         "mimeType='application/vnd.google-apps.folder' and trashed=false"
     )
+    if parent_id:
+        q += f" and '{parent_id}' in parents"
+
     r = requests.get(
         "https://www.googleapis.com/drive/v3/files",
         headers=headers,
@@ -140,26 +149,32 @@ def drive_folder(token, folder_name=DRIVE_FOLDER_NAME):
     files = r.json().get("files", [])
     if files:
         return files[0]["id"]
+
+    body = {"name": folder_name, "mimeType": "application/vnd.google-apps.folder"}
+    if parent_id:
+        body["parents"] = [parent_id]
     r = requests.post(
         "https://www.googleapis.com/drive/v3/files",
         headers=headers,
-        json={"name": folder_name, "mimeType": "application/vnd.google-apps.folder"},
+        json=body,
         timeout=60,
     )
     r.raise_for_status()
     return r.json()["id"]
 
 
-def upload_to_drive(path, filename):
+def upload_to_drive(path, filename, show_name):
+    """מעלה ל: temp pod / <שם התוכנית> / <שם הפרק>"""
     token = drive_token()
-    folder_id = drive_folder(token, DRIVE_FOLDER_NAME)
+    root_id = drive_folder(token, DRIVE_FOLDER_NAME)
+    show_id = drive_folder(token, show_name, parent_id=root_id)
 
     headers = {
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json; charset=UTF-8",
         "X-Upload-Content-Type": "audio/mpeg",
     }
-    meta = {"name": filename, "parents": [folder_id]}
+    meta = {"name": filename, "parents": [show_id]}
     r = requests.post(
         "https://www.googleapis.com/upload/drive/v3/files"
         "?uploadType=resumable&fields=id,webViewLink",
@@ -199,7 +214,7 @@ def download_podcast(url, folder):
 
 def select_specific_episodes(entries, start, end):
     """
-    מחזיר רשימת (eid, entry, number) של הפרקים המבוקשים, מהישן לחדש.
+    מחזיר רשימת (eid, entry) של הפרקים המבוקשים, מהישן לחדש.
     פרק בודד שלא נמצא -> הפרק החדש ביותר. בטווח, פרקים חסרים מדולגים.
     """
     is_range = start != end
@@ -214,13 +229,13 @@ def select_specific_episodes(entries, start, end):
         if idx in used_indices:
             continue
         used_indices.add(idx)
-        result.append((entry_id(entries[idx]), entries[idx], number))
+        result.append((entry_id(entries[idx]), entries[idx]))
 
     if not result and not is_range:
         print("מוריד את הפרק החדש ביותר.")
         idx = next((i for i, e in enumerate(entries) if e.get("enclosures")), None)
         if idx is not None:
-            result.append((entry_id(entries[idx]), entries[idx], len(entries) - idx))
+            result.append((entry_id(entries[idx]), entries[idx]))
 
     return result
 
@@ -253,6 +268,7 @@ def process_manual_download():
         return
 
     feed_title = parsed.feed.get("title", "Podcast")
+    show_folder_name = sanitize_filename(feed_title) or "Podcast"
     print(f"שם הפודקאסט: {feed_title}")
 
     entries = parsed.entries
@@ -267,7 +283,7 @@ def process_manual_download():
             return
         print(
             f"מוריד {label}: {len(to_process)} פרקים יועלו "
-            f"לתיקייה '{DRIVE_FOLDER_NAME}' ב-Google Drive...\n"
+            f"אל '{DRIVE_FOLDER_NAME}/{show_folder_name}' ב-Google Drive...\n"
         )
     else:
         # ---- התנהגות רגילה: הפרקים החדשים שעוד לא הורדו ----
@@ -275,7 +291,7 @@ def process_manual_download():
         for entry in entries:
             eid = entry_id(entry)
             if eid and eid not in seen:
-                unseen_entries.append((eid, entry, None))
+                unseen_entries.append((eid, entry))
 
         to_process = unseen_entries[:episodes_per_run]
         if not to_process:
@@ -283,10 +299,11 @@ def process_manual_download():
             return
 
         print(
-            f"נמצאו {len(unseen_entries)} פרקים שלא הורדו. מוריד ומעלה את {len(to_process)} הפרקים הבאים לתיקייה '{DRIVE_FOLDER_NAME}' ב-Google Drive...\n"
+            f"נמצאו {len(unseen_entries)} פרקים שלא הורדו. מוריד ומעלה את {len(to_process)} הפרקים הבאים "
+            f"אל '{DRIVE_FOLDER_NAME}/{show_folder_name}' ב-Google Drive...\n"
         )
 
-    for eid, entry, number in to_process:
+    for eid, entry in to_process:
         title = entry.get("title", "New episode")
         print(f"[+] מעבד: {title}")
 
@@ -296,14 +313,14 @@ def process_manual_download():
             continue
 
         audio_url = enclosures[0].get("href")
-        # בבחירה ידנית מוסיפים מספר פרק בראש השם, כדי שהקבצים יסתדרו נכון ב-Drive
-        prefix = f"{number:04d} - " if number is not None else ""
-        safe_title = sanitize_filename(f"{prefix}[{feed_title}] {title}")
+        episode_filename = sanitize_filename(title)
 
         with tempfile.TemporaryDirectory() as tmp:
             try:
                 mp3_path = download_podcast(audio_url, tmp)
-                drive_link = upload_to_drive(mp3_path, f"{safe_title}.mp3")
+                drive_link = upload_to_drive(
+                    mp3_path, f"{episode_filename}.mp3", show_folder_name
+                )
                 print(f"[V] הועלה בהצלחה ל-Google Drive: {drive_link}\n")
 
                 if eid:
