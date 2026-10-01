@@ -1,4 +1,4 @@
-name: Manual Downloader to Google Drive
+name: DriveManual
 
 on:
   workflow_dispatch:
@@ -59,7 +59,7 @@ jobs:
           GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
           GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
         run: |
-          python3 manual_downloader.py
+          python3 drivemanual.py
 
       - name: Commit updated manual history
         if: always()   # שומר את המצב גם אם ההרצה נכשלה או נחתכה
