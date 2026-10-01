@@ -31,7 +31,7 @@ def save_state(state):
 
 
 def choose_episode_count(state):
-    """בחירת כמות פרקים: 5 / 10 / 15. הבחירה האחרונה נשמרת כברירת מחדל."""
+    """בחירת כמות פרקים. הבחירה האחרונה נשמרת כברירת מחדל."""
     saved = state.get(SETTINGS_KEY, {}).get("episodes_per_run", DEFAULT_COUNT)
     if saved not in ALLOWED_COUNTS:
         saved = DEFAULT_COUNT
@@ -57,6 +57,34 @@ def choose_episode_count(state):
 
     print(f"בחירה לא תקינה. משתמש בברירת המחדל ({saved}).")
     return saved
+
+
+# ---------- בחירת פרק ספציפי ----------
+def get_requested_episode_number():
+    value = os.environ.get("EPISODE_NUMBER", "").strip()
+    if not value:
+        return None
+    if value.isdigit() and int(value) > 0:
+        return int(value)
+    print(f"ערך לא תקין ב-EPISODE_NUMBER: {value}. מתעלם ממנו.")
+    return None
+
+
+def find_entry_index(entries, number):
+    """אינדקס פרק לפי מספר: קודם itunes:episode, אחר כך מיקום מהפרק הישן ביותר."""
+    for i, entry in enumerate(entries):
+        if str(entry.get("itunes_episode", "")).strip() == str(number):
+            return i
+    if 1 <= number <= len(entries):
+        return len(entries) - number  # הפיד ממוין מהחדש לישן
+    return None
+
+
+def entry_id(entry):
+    eid = entry.get("id") or entry.get("link")
+    if not eid and entry.get("enclosures"):
+        eid = entry.enclosures[0].get("href")
+    return eid
 
 
 # ---------- Google Drive API ----------
@@ -167,6 +195,8 @@ def process_manual_download():
     state[SETTINGS_KEY] = {"episodes_per_run": episodes_per_run}
     save_state(state)
 
+    requested_number = get_requested_episode_number()
+
     # רשימת הפרקים שכבר הורדו (הזיכרון נשמר כמו קודם)
     seen = set(state.get(rss_url, []))
 
@@ -179,23 +209,41 @@ def process_manual_download():
     feed_title = parsed.feed.get("title", "Podcast")
     print(f"שם הפודקאסט: {feed_title}")
 
-    unseen_entries = []
-    for entry in parsed.entries:
-        eid = entry.get("id") or entry.get("link")
-        if not eid and entry.get("enclosures"):
-            eid = entry.enclosures[0].get("href")
+    entries = parsed.entries
 
-        if eid and eid not in seen:
-            unseen_entries.append((eid, entry))
+    if requested_number is not None:
+        # ---- פרק ספציפי: מוריד גם אם כבר הורד בעבר ----
+        idx = find_entry_index(entries, requested_number)
+        if idx is None or not entries[idx].get("enclosures"):
+            print(f"פרק מספר {requested_number} לא נמצא. מוריד את הפרק החדש ביותר.")
+            idx = next((i for i, e in enumerate(entries) if e.get("enclosures")), None)
+        else:
+            print(f"מוריד פרק מספר {requested_number}.")
 
-    to_process = unseen_entries[:episodes_per_run]
-    if not to_process:
-        print("כל הפרקים הזמינים בפיד כבר הורדו בעבר!")
-        return
+        if idx is None:
+            print("לא נמצא אף פרק עם קובץ שמע.")
+            return
 
-    print(
-        f"נמצאו {len(unseen_entries)} פרקים שלא הורדו. מוריד ומעלה את {len(to_process)} הפרקים הבאים לתיקייה '{DRIVE_FOLDER_NAME}' ב-Google Drive...\n"
-    )
+        entry = entries[idx]
+        to_process = [(entry_id(entry), entry)]
+        print(f"מעלה לתיקייה '{DRIVE_FOLDER_NAME}' ב-Google Drive...\n")
+
+    else:
+        # ---- התנהגות רגילה: הפרקים החדשים שעוד לא הורדו ----
+        unseen_entries = []
+        for entry in entries:
+            eid = entry_id(entry)
+            if eid and eid not in seen:
+                unseen_entries.append((eid, entry))
+
+        to_process = unseen_entries[:episodes_per_run]
+        if not to_process:
+            print("כל הפרקים הזמינים בפיד כבר הורדו בעבר!")
+            return
+
+        print(
+            f"נמצאו {len(unseen_entries)} פרקים שלא הורדו. מוריד ומעלה את {len(to_process)} הפרקים הבאים לתיקייה '{DRIVE_FOLDER_NAME}' ב-Google Drive...\n"
+        )
 
     for eid, entry in to_process:
         title = entry.get("title", "New episode")
@@ -215,9 +263,10 @@ def process_manual_download():
                 drive_link = upload_to_drive(mp3_path, f"{safe_title}.mp3")
                 print(f"[V] הועלה בהצלחה ל-Google Drive: {drive_link}\n")
 
-                seen.add(eid)
-                state[rss_url] = list(seen)
-                save_state(state)
+                if eid:
+                    seen.add(eid)
+                    state[rss_url] = list(seen)
+                    save_state(state)
 
             except Exception as e:
                 print(f"[-] שגיאה בעיבוד הפרק {title}: {e}\n")
