@@ -12,6 +12,7 @@ STATE_FILE = "manual_seen.json"
 ALLOWED_COUNTS = (5, 10, 15, 20, 30, 40, 100)
 DEFAULT_COUNT = 5
 SETTINGS_KEY = "__settings__"  # מפתח שמור בקובץ המצב לשמירת ההגדרות
+MAX_RANGE = 100                # מגבלת בטיחות לגודל טווח
 
 GDRIVE_CLIENT_ID = os.environ.get("GDRIVE_CLIENT_ID")
 GDRIVE_CLIENT_SECRET = os.environ.get("GDRIVE_CLIENT_SECRET")
@@ -59,15 +60,32 @@ def choose_episode_count(state):
     return saved
 
 
-# ---------- בחירת פרק ספציפי ----------
-def get_requested_episode_number():
+# ---------- בחירת פרק ספציפי / טווח ----------
+def get_requested_episodes():
+    """
+    קורא את EPISODE_NUMBER. מחזיר None (אין בקשה) או (התחלה, סוף).
+    פורמטים: "25" או "25-35" (גם עם – או :).
+    """
     value = os.environ.get("EPISODE_NUMBER", "").strip()
     if not value:
         return None
-    if value.isdigit() and int(value) > 0:
-        return int(value)
-    print(f"ערך לא תקין ב-EPISODE_NUMBER: {value}. מתעלם ממנו.")
-    return None
+
+    m = re.fullmatch(r"(\d+)\s*(?:[-–—:]\s*(\d+))?", value)
+    if not m:
+        print(f"ערך לא תקין ב-EPISODE_NUMBER: {value}. מתעלם ממנו.")
+        return None
+
+    start = int(m.group(1))
+    end = int(m.group(2)) if m.group(2) else start
+    if start > end:
+        start, end = end, start
+    if start < 1:
+        print(f"ערך לא תקין ב-EPISODE_NUMBER: {value}. מתעלם ממנו.")
+        return None
+    if end - start + 1 > MAX_RANGE:
+        end = start + MAX_RANGE - 1
+        print(f"הטווח ארוך מדי. מוגבל ל-{MAX_RANGE} פרקים ({start}-{end}).")
+    return start, end
 
 
 def find_entry_index(entries, number):
@@ -179,6 +197,34 @@ def download_podcast(url, folder):
     return path
 
 
+def select_specific_episodes(entries, start, end):
+    """
+    מחזיר רשימת (eid, entry, number) של הפרקים המבוקשים, מהישן לחדש.
+    פרק בודד שלא נמצא -> הפרק החדש ביותר. בטווח, פרקים חסרים מדולגים.
+    """
+    is_range = start != end
+    result = []
+    used_indices = set()
+
+    for number in range(start, end + 1):
+        idx = find_entry_index(entries, number)
+        if idx is None or not entries[idx].get("enclosures"):
+            print(f"פרק מספר {number} לא נמצא או שאין בו קובץ שמע.")
+            continue
+        if idx in used_indices:
+            continue
+        used_indices.add(idx)
+        result.append((entry_id(entries[idx]), entries[idx], number))
+
+    if not result and not is_range:
+        print("מוריד את הפרק החדש ביותר.")
+        idx = next((i for i, e in enumerate(entries) if e.get("enclosures")), None)
+        if idx is not None:
+            result.append((entry_id(entries[idx]), entries[idx], len(entries) - idx))
+
+    return result
+
+
 def process_manual_download():
     rss_url = os.environ.get("RSS_URL")
     if not rss_url:
@@ -195,7 +241,7 @@ def process_manual_download():
     state[SETTINGS_KEY] = {"episodes_per_run": episodes_per_run}
     save_state(state)
 
-    requested_number = get_requested_episode_number()
+    requested = get_requested_episodes()
 
     # רשימת הפרקים שכבר הורדו (הזיכרון נשמר כמו קודם)
     seen = set(state.get(rss_url, []))
@@ -211,30 +257,25 @@ def process_manual_download():
 
     entries = parsed.entries
 
-    if requested_number is not None:
-        # ---- פרק ספציפי: מוריד גם אם כבר הורד בעבר ----
-        idx = find_entry_index(entries, requested_number)
-        if idx is None or not entries[idx].get("enclosures"):
-            print(f"פרק מספר {requested_number} לא נמצא. מוריד את הפרק החדש ביותר.")
-            idx = next((i for i, e in enumerate(entries) if e.get("enclosures")), None)
-        else:
-            print(f"מוריד פרק מספר {requested_number}.")
-
-        if idx is None:
-            print("לא נמצא אף פרק עם קובץ שמע.")
+    if requested is not None:
+        # ---- פרק ספציפי / טווח: מוריד גם אם כבר הורד בעבר ----
+        start, end = requested
+        label = f"פרק {start}" if start == end else f"פרקים {start}-{end}"
+        to_process = select_specific_episodes(entries, start, end)
+        if not to_process:
+            print("לא נמצא אף פרק מתאים להורדה.")
             return
-
-        entry = entries[idx]
-        to_process = [(entry_id(entry), entry)]
-        print(f"מעלה לתיקייה '{DRIVE_FOLDER_NAME}' ב-Google Drive...\n")
-
+        print(
+            f"מוריד {label}: {len(to_process)} פרקים יועלו "
+            f"לתיקייה '{DRIVE_FOLDER_NAME}' ב-Google Drive...\n"
+        )
     else:
         # ---- התנהגות רגילה: הפרקים החדשים שעוד לא הורדו ----
         unseen_entries = []
         for entry in entries:
             eid = entry_id(entry)
             if eid and eid not in seen:
-                unseen_entries.append((eid, entry))
+                unseen_entries.append((eid, entry, None))
 
         to_process = unseen_entries[:episodes_per_run]
         if not to_process:
@@ -245,7 +286,7 @@ def process_manual_download():
             f"נמצאו {len(unseen_entries)} פרקים שלא הורדו. מוריד ומעלה את {len(to_process)} הפרקים הבאים לתיקייה '{DRIVE_FOLDER_NAME}' ב-Google Drive...\n"
         )
 
-    for eid, entry in to_process:
+    for eid, entry, number in to_process:
         title = entry.get("title", "New episode")
         print(f"[+] מעבד: {title}")
 
@@ -255,7 +296,9 @@ def process_manual_download():
             continue
 
         audio_url = enclosures[0].get("href")
-        safe_title = sanitize_filename(f"[{feed_title}] {title}")
+        # בבחירה ידנית מוסיפים מספר פרק בראש השם, כדי שהקבצים יסתדרו נכון ב-Drive
+        prefix = f"{number:04d} - " if number is not None else ""
+        safe_title = sanitize_filename(f"{prefix}[{feed_title}] {title}")
 
         with tempfile.TemporaryDirectory() as tmp:
             try:
