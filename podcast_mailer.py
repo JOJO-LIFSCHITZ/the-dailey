@@ -35,14 +35,17 @@ FEEDS = [
 ]
 
 DEFAULT_TO = ""
-# תיקייה ייעודית רק לסקריפט הזה (שונה מהתיקייה "Podcasts" של הקוד השני)
+# התיקייה הראשית. בתוכה ייווצרו תיקיות נפרדות לכל תוכנית
 DRIVE_FOLDER_NAME = "Podcast"
+# True = שולח מייל רק על תקלות (פיד לא עובד / הורדה נכשלה). False = אף מייל בכלל
+SEND_ERROR_EMAILS = True
 # ====================
 
 STATE_FILE = "seen.json"
+FOLDER_MIME = "application/vnd.google-apps.folder"
 
-GMAIL_USER = os.environ["GMAIL_USER"]
-GMAIL_APP_PASSWORD = os.environ["GMAIL_APP_PASSWORD"]
+GMAIL_USER = os.environ.get("GMAIL_USER")
+GMAIL_APP_PASSWORD = os.environ.get("GMAIL_APP_PASSWORD")
 TO_EMAIL = os.environ.get("TO_EMAIL") or DEFAULT_TO
 TEST_SEND = os.environ.get("TEST_SEND") == "true"
 
@@ -63,16 +66,22 @@ def save_state(state):
         json.dump(state, f, ensure_ascii=False, indent=2)
 
 
-def send_mail(subject, body):
-    msg = EmailMessage()
-    msg["From"] = GMAIL_USER
-    msg["To"] = TO_EMAIL
-    msg["Subject"] = subject
-    msg.set_content(body)
-
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
-        server.login(GMAIL_USER, GMAIL_APP_PASSWORD)
-        server.send_message(msg)
+def send_error_mail(subject, body):
+    """שולח מייל רק במקרה של תקלה (ואם הדגל פעיל)."""
+    if not SEND_ERROR_EMAILS or not GMAIL_USER or not GMAIL_APP_PASSWORD or not TO_EMAIL:
+        print(f"[error] {subject}: {body}")
+        return
+    try:
+        msg = EmailMessage()
+        msg["From"] = GMAIL_USER
+        msg["To"] = TO_EMAIL
+        msg["Subject"] = subject
+        msg.set_content(body)
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
+            server.login(GMAIL_USER, GMAIL_APP_PASSWORD)
+            server.send_message(msg)
+    except Exception as e:
+        print(f"Failed to send error mail: {e}")
 
 
 # ---------- Google Drive ----------
@@ -94,12 +103,25 @@ def drive_token():
     return r.json()["access_token"]
 
 
-def drive_folder(token):
+def _escape_q(value):
+    return value.replace("\\", "\\\\").replace("'", "\\'")
+
+
+def safe_folder_name(name):
+    cleaned = "".join(c for c in name if c not in '/\\<>:"|?*').strip()
+    return cleaned[:100] or "Podcast"
+
+
+def drive_folder(token, name, parent_id=None):
+    """מחזיר ID של תיקייה לפי שם (ואם צריך בתוך תיקיית אב). יוצר אם לא קיימת."""
     headers = {"Authorization": f"Bearer {token}"}
     q = (
-        f"name='{DRIVE_FOLDER_NAME}' and "
-        "mimeType='application/vnd.google-apps.folder' and trashed=false"
+        f"name='{_escape_q(name)}' and "
+        f"mimeType='{FOLDER_MIME}' and trashed=false"
     )
+    if parent_id:
+        q += f" and '{parent_id}' in parents"
+
     r = requests.get(
         "https://www.googleapis.com/drive/v3/files",
         headers=headers,
@@ -110,56 +132,84 @@ def drive_folder(token):
     files = r.json().get("files", [])
     if files:
         return files[0]["id"]
+
+    body = {"name": name, "mimeType": FOLDER_MIME}
+    if parent_id:
+        body["parents"] = [parent_id]
     r = requests.post(
         "https://www.googleapis.com/drive/v3/files",
         headers=headers,
-        json={"name": DRIVE_FOLDER_NAME, "mimeType": "application/vnd.google-apps.folder"},
+        json=body,
         timeout=60,
     )
     r.raise_for_status()
     return r.json()["id"]
 
 
-def cleanup_old_drive_files(token, folder_id, max_days=14):
+def delete_old_files_in_folder(token, folder_id, cutoff_date):
     headers = {"Authorization": f"Bearer {token}"}
-    cutoff_date = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=max_days)).isoformat()
-    q = f"'{folder_id}' in parents and createdTime < '{cutoff_date}' and trashed=false"
+    q = (
+        f"'{folder_id}' in parents and createdTime < '{cutoff_date}' "
+        f"and mimeType!='{FOLDER_MIME}' and trashed=false"
+    )
+    r = requests.get(
+        "https://www.googleapis.com/drive/v3/files",
+        headers=headers,
+        params={"q": q, "fields": "files(id, name)", "pageSize": 1000},
+        timeout=60,
+    )
+    r.raise_for_status()
+    for file in r.json().get("files", []):
+        del_r = requests.delete(
+            f"https://www.googleapis.com/drive/v3/files/{file['id']}",
+            headers=headers,
+            timeout=60,
+        )
+        del_r.raise_for_status()
+        print(f"Deleted old Drive file: {file.get('name')} ({file['id']})")
 
+
+def cleanup_old_drive_files(max_days=30):
+    """מוחק קבצים ישנים מהתיקייה הראשית ומכל תיקיות התוכניות שבתוכה."""
     try:
+        token = drive_token()
+        root_id = drive_folder(token, DRIVE_FOLDER_NAME)
+        cutoff_date = (
+            datetime.datetime.now(datetime.timezone.utc)
+            - datetime.timedelta(days=max_days)
+        ).isoformat()
+
+        headers = {"Authorization": f"Bearer {token}"}
         r = requests.get(
             "https://www.googleapis.com/drive/v3/files",
             headers=headers,
-            params={"q": q, "fields": "files(id, name, createdTime)"},
+            params={
+                "q": f"'{root_id}' in parents and mimeType='{FOLDER_MIME}' and trashed=false",
+                "fields": "files(id)",
+                "pageSize": 1000,
+            },
             timeout=60,
         )
         r.raise_for_status()
-        files = r.json().get("files", [])
+        folder_ids = [root_id] + [f["id"] for f in r.json().get("files", [])]
 
-        for file in files:
-            file_id = file["id"]
-            del_r = requests.delete(
-                f"https://www.googleapis.com/drive/v3/files/{file_id}",
-                headers=headers,
-                timeout=60,
-            )
-            del_r.raise_for_status()
-            print(f"Deleted old Drive file: {file.get('name')} ({file_id})")
+        for fid in folder_ids:
+            delete_old_files_in_folder(token, fid, cutoff_date)
     except Exception as e:
         print(f"Failed to cleanup old Drive files: {e}")
 
 
-def upload_to_drive(path, filename):
+def upload_to_drive(path, filename, show_name):
     token = drive_token()
-    folder_id = drive_folder(token)
-
-    cleanup_old_drive_files(token, folder_id, max_days=14)
+    root_id = drive_folder(token, DRIVE_FOLDER_NAME)
+    show_folder_id = drive_folder(token, safe_folder_name(show_name), root_id)
 
     headers = {
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json; charset=UTF-8",
         "X-Upload-Content-Type": "audio/mpeg",
     }
-    meta = {"name": filename, "parents": [folder_id]}
+    meta = {"name": filename, "parents": [show_folder_id]}
     r = requests.post(
         "https://www.googleapis.com/upload/drive/v3/files"
         "?uploadType=resumable&fields=id,webViewLink",
@@ -197,27 +247,20 @@ def process_entry(feed_title, entry):
     link = entry.get("link", "")
     subject = f"[{feed_title}] {title}"
 
-    full_name = f"[{feed_title}] {title}"
-    safe = "".join(c for c in full_name[:120] if c.isalnum() or c in " -_.,'[]():!#") or "episode"
+    safe = "".join(c for c in title[:120] if c.isalnum() or c in " -_.,'[]():!#") or "episode"
 
     with tempfile.TemporaryDirectory() as tmp:
         try:
             enclosures = entry.get("enclosures", [])
             if not enclosures:
-                send_mail(subject, f"No audio file found.\n{link}")
+                send_error_mail(subject, f"No audio file found.\n{link}")
                 return
             path = download_podcast(enclosures[0]["href"], tmp)
 
-            drive_link = upload_to_drive(path, f"{safe}.mp3")
-            send_mail(
-                subject,
-                f"הפרק החדש עלה ל-Google Drive בתיקייה '{DRIVE_FOLDER_NAME}':\n\n"
-                f"להאזנה/הורדה: {drive_link}\n\n"
-                f"כותרת: {title}\n"
-                f"קישור מקורי: {link}",
-            )
+            drive_link = upload_to_drive(path, f"{safe}.mp3", feed_title)
+            print(f"Uploaded: [{feed_title}] {title} -> {drive_link}")
         except Exception as e:
-            send_mail(subject, f"Could not process the episode.\nError: {e}\n{link}")
+            send_error_mail(subject, f"Could not process the episode.\nError: {e}\n{link}")
 
 
 def main():
@@ -228,7 +271,10 @@ def main():
 
         parsed = feedparser.parse(feed_url)
         if not parsed.entries:
-            send_mail("Feed not working", f"No entries found for:\n{feed_url}\nstatus={parsed.get('status')}")
+            send_error_mail(
+                "Feed not working",
+                f"No entries found for:\n{feed_url}\nstatus={parsed.get('status')}",
+            )
             continue
 
         feed_title = parsed.feed.get("title", "Podcast")
@@ -252,6 +298,7 @@ def main():
         state[feed_url] = list(seen)
 
     save_state(state)
+    cleanup_old_drive_files(max_days=30)
 
 
 if __name__ == "__main__":
