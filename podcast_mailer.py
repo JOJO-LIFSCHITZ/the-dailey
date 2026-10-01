@@ -35,7 +35,8 @@ FEEDS = [
 ]
 
 DEFAULT_TO = ""
-DRIVE_FOLDER_NAME = "Podcasts"
+# תיקייה ייעודית רק לסקריפט הזה (שונה מהתיקייה "Podcasts" של הקוד השני)
+DRIVE_FOLDER_NAME = "Podcast Mailer Episodes"
 # ====================
 
 STATE_FILE = "seen.json"
@@ -198,7 +199,7 @@ def process_entry(feed_title, entry):
 
     full_name = f"[{feed_title}] {title}"
     safe = "".join(c for c in full_name[:120] if c.isalnum() or c in " -_.,'[]():!#") or "episode"
-    
+
     with tempfile.TemporaryDirectory() as tmp:
         try:
             enclosures = entry.get("enclosures", [])
@@ -233,7 +234,7 @@ def main():
         feed_title = parsed.feed.get("title", "Podcast")
         entries = parsed.entries
         ids = [e.get("id") or e.get("link") for e in entries]
-        
+
         if TEST_SEND and entries:
             process_entry(feed_title, entries[0])
             state.setdefault(feed_url, ids)
