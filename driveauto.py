@@ -4,12 +4,12 @@ import os
 import smtplib
 import tempfile
 from email.message import EmailMessage
+from time import mktime
 
 import feedparser
 import requests
 
 # ===== Settings =====
-# פשוט להוסיף URL של RSS ברשימה - אין צורך להקליד שמות או סוגים!
 FEEDS = [
     "https://feeds.simplecast.com/54nAGcIl",
     "https://techblogwriter.libsyn.com/rss",
@@ -46,11 +46,9 @@ FEEDS = [
 ]
 
 DEFAULT_TO = ""
-# התיקייה הראשית. בתוכה ייווצרו תיקיות נפרדות לכל תוכנית
 DRIVE_FOLDER_NAME = "Podcast"
-# True = שולח מייל רק על תקלות (פיד לא עובד / הורדה נכשלה). False = אף מייל בכלל
 SEND_ERROR_EMAILS = True
-# ====================
+MAX_AGE_DAYS = 7  # מעבד רק פרקים מ-7 הימים האחרונים
 
 STATE_FILE = "seen.json"
 FOLDER_MIME = "application/vnd.google-apps.folder"
@@ -67,8 +65,11 @@ GDRIVE_REFRESH_TOKEN = os.environ.get("GDRIVE_REFRESH_TOKEN")
 
 def load_state():
     if os.path.exists(STATE_FILE):
-        with open(STATE_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
+        try:
+            with open(STATE_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception as e:
+            print(f"Error loading state file: {e}")
     return {}
 
 
@@ -78,7 +79,6 @@ def save_state(state):
 
 
 def send_error_mail(subject, body):
-    """שולח מייל רק במקרה של תקלה (ואם הדגל פעיל)."""
     if not SEND_ERROR_EMAILS or not GMAIL_USER or not GMAIL_APP_PASSWORD or not TO_EMAIL:
         print(f"[error] {subject}: {body}")
         return
@@ -103,11 +103,7 @@ def drive_token():
         "refresh_token": GDRIVE_REFRESH_TOKEN,
         "grant_type": "refresh_token",
     }
-    r = requests.post(
-        "https://oauth2.googleapis.com/token",
-        data=payload,
-        timeout=60,
-    )
+    r = requests.post("https://oauth2.googleapis.com/token", data=payload, timeout=60)
     if r.status_code != 200:
         print(f"OAuth Error Response: {r.text}")
     r.raise_for_status()
@@ -124,12 +120,8 @@ def safe_folder_name(name):
 
 
 def drive_folder(token, name, parent_id=None):
-    """מחזיר ID של תיקייה לפי שם (ואם צריך בתוך תיקיית אב). יוצר אם לא קיימת."""
     headers = {"Authorization": f"Bearer {token}"}
-    q = (
-        f"name='{_escape_q(name)}' and "
-        f"mimeType='{FOLDER_MIME}' and trashed=false"
-    )
+    q = f"name='{_escape_q(name)}' and mimeType='{FOLDER_MIME}' and trashed=false"
     if parent_id:
         q += f" and '{parent_id}' in parents"
 
@@ -159,10 +151,7 @@ def drive_folder(token, name, parent_id=None):
 
 def delete_old_files_in_folder(token, folder_id, cutoff_date):
     headers = {"Authorization": f"Bearer {token}"}
-    q = (
-        f"'{folder_id}' in parents and createdTime < '{cutoff_date}' "
-        f"and mimeType!='{FOLDER_MIME}' and trashed=false"
-    )
+    q = f"'{folder_id}' in parents and createdTime < '{cutoff_date}' and mimeType!='{FOLDER_MIME}' and trashed=false"
     r = requests.get(
         "https://www.googleapis.com/drive/v3/files",
         headers=headers,
@@ -181,13 +170,11 @@ def delete_old_files_in_folder(token, folder_id, cutoff_date):
 
 
 def cleanup_old_drive_files(max_days=30):
-    """מוחק קבצים ישנים מהתיקייה הראשית ומכל תיקיות התוכניות שבתוכה."""
     try:
         token = drive_token()
         root_id = drive_folder(token, DRIVE_FOLDER_NAME)
         cutoff_date = (
-            datetime.datetime.now(datetime.timezone.utc)
-            - datetime.timedelta(days=max_days)
+            datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=max_days)
         ).isoformat()
 
         headers = {"Authorization": f"Bearer {token}"}
@@ -222,8 +209,7 @@ def upload_to_drive(path, filename, show_name):
     }
     meta = {"name": filename, "parents": [show_folder_id]}
     r = requests.post(
-        "https://www.googleapis.com/upload/drive/v3/files"
-        "?uploadType=resumable&fields=id,webViewLink",
+        "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,webViewLink",
         headers=headers,
         data=json.dumps(meta),
         timeout=60,
@@ -239,7 +225,6 @@ def upload_to_drive(path, filename, show_name):
         )
     r2.raise_for_status()
     return r2.json().get("webViewLink")
-# ----------------------------------
 
 
 def download_podcast(url, folder):
@@ -257,7 +242,6 @@ def process_entry(feed_title, entry):
     title = entry.get("title", "New episode")
     link = entry.get("link", "")
     subject = f"[{feed_title}] {title}"
-
     safe = "".join(c for c in title[:120] if c.isalnum() or c in " -_.,'[]():!#") or "episode"
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -267,7 +251,6 @@ def process_entry(feed_title, entry):
                 send_error_mail(subject, f"No audio file found.\n{link}")
                 return
             path = download_podcast(enclosures[0]["href"], tmp)
-
             drive_link = upload_to_drive(path, f"{safe}.mp3", feed_title)
             print(f"Uploaded: [{feed_title}] {title} -> {drive_link}")
         except Exception as e:
@@ -276,6 +259,8 @@ def process_entry(feed_title, entry):
 
 def main():
     state = load_state()
+    cutoff_time = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=MAX_AGE_DAYS)
+
     for feed_url in FEEDS:
         if not feed_url.strip():
             continue
@@ -295,20 +280,35 @@ def main():
         if TEST_SEND and entries:
             process_entry(feed_title, entries[0])
             state.setdefault(feed_url, ids)
+            save_state(state)
             continue
 
         if feed_url not in state:
+            # בפעם הראשונה שמוסיפים פיד: מסמנים את כל הפרקים הקיימים כנצפים
             state[feed_url] = ids
+            save_state(state)
             continue
 
         seen = set(state[feed_url])
-        for entry, eid in reversed(list(zip(entries, ids))):
-            if eid not in seen:
-                process_entry(feed_title, entry)
-                seen.add(eid)
-        state[feed_url] = list(seen)
 
-    save_state(state)
+        for entry, eid in reversed(list(zip(entries, ids))):
+            if eid in seen:
+                continue
+
+            # סינון לפי תאריך יצירה / פרסום
+            pub_parsed = entry.get("published_parsed")
+            if pub_parsed:
+                entry_date = datetime.datetime.fromtimestamp(mktime(pub_parsed), tz=datetime.timezone.utc)
+                if entry_date < cutoff_time:
+                    seen.add(eid)
+                    continue
+
+            process_entry(feed_title, entry)
+            seen.add(eid)
+
+        state[feed_url] = list(seen)
+        save_state(state)  # שמירת מצב לאחר כל פיד
+
     cleanup_old_drive_files(max_days=30)
 
 
