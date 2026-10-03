@@ -42,7 +42,6 @@ FEEDS = [
     "https://feeds.npr.org/510298/podcast.xml",
     "https://feeds.transistor.fm/think-fast-talk-smart-communication-techniques",
     "https://feeds.megaphone.fm/NRD2548999404",
-    "https://api.substack.com/feed/podcast/1449053.rss",
         
 ]
 
