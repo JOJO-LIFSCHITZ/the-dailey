@@ -21,10 +21,15 @@ on:
           - '40'
           - '100'
       episode_number:
-        description: 'פרק ספציפי (25) או טווח (25-35). ריק = הפרקים החדשים שעוד לא הורדו'
+        description: 'פרק (25), טווח (25-35) או טקסט מהכותרת. ריק = הפרקים החדשים שעוד לא הורדו'
         required: false
         type: string
         default: ''
+      list_only:
+        description: 'רק ליצור רשימת פרקים (TXT) ולא להוריד פרקים'
+        required: false
+        type: boolean
+        default: false
 
 # נדרש כדי לשמור את manual_seen.json חזרה לריפו
 permissions:
@@ -55,6 +60,7 @@ jobs:
           RSS_URL: ${{ inputs.rss_url }}
           EPISODES_PER_RUN: ${{ inputs.episodes_per_run }}
           EPISODE_NUMBER: ${{ inputs.episode_number }}
+          LIST_ONLY: ${{ inputs.list_only }}
           GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
           GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
           GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
