@@ -78,7 +78,6 @@ def get_requested_episodes():
     if not value:
         return None
 
-    # תיקון: הוספת , value לסגירת ה-re.fullmatch
     m = re.fullmatch(r"(\d+)\s*(?:[-–—:]\s*(\d+))?", value)
     if not m:
         return ("text", value)
