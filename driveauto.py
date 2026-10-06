@@ -242,7 +242,7 @@ def process_entry(feed_title, entry):
     title = entry.get("title", "New episode")
     link = entry.get("link", "")
     subject = f"[{feed_title}] {title}"
-    safe = "".join(c for c in title[:120] if c.isalnum() or c in " -_.,'[]():!#") or "episode"
+    safe = "".join(c for c in subject[:150] if c.isalnum() or c in " -_.,'[]():!#") or "episode"
 
     with tempfile.TemporaryDirectory() as tmp:
         try:
