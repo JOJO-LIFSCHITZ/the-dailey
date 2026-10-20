@@ -42,6 +42,10 @@ FEEDS = [
     "https://feeds.npr.org/510298/podcast.xml",
     "https://feeds.transistor.fm/think-fast-talk-smart-communication-techniques",
     "https://feeds.megaphone.fm/NRD2548999404",
+    "https://podcasts.files.bbci.co.uk/p02nq0lx.rss",
+    "https://rss.art19.com/against-the-odds",
+    "https://feeds.megaphone.fm/FSMI7575968096",
+    "https://feeds.megaphone.fm/darknetdiaries",
         
 ]
 
