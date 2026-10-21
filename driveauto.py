@@ -153,50 +153,79 @@ def drive_folder(token, name, parent_id=None):
     return r.json()["id"]
 
 
-def delete_old_files_in_folder(token, folder_id, cutoff_date):
+def list_drive_files(token, query, fields, order_by=None):
+    """List every matching Drive file, following pagination."""
     headers = {"Authorization": f"Bearer {token}"}
-    q = f"'{folder_id}' in parents and createdTime < '{cutoff_date}' and mimeType!='{FOLDER_MIME}' and trashed=false"
-    r = requests.get(
-        "https://www.googleapis.com/drive/v3/files",
-        headers=headers,
-        params={"q": q, "fields": "files(id, name)", "pageSize": 1000},
-        timeout=60,
-    )
-    r.raise_for_status()
-    for file in r.json().get("files", []):
-        del_r = requests.delete(
-            f"https://www.googleapis.com/drive/v3/files/{file['id']}",
+    files = []
+    page_token = None
+
+    while True:
+        params = {
+            "q": query,
+            "fields": f"nextPageToken, files({fields})",
+            "pageSize": 1000,
+        }
+        if order_by:
+            params["orderBy"] = order_by
+        if page_token:
+            params["pageToken"] = page_token
+
+        response = requests.get(
+            "https://www.googleapis.com/drive/v3/files",
             headers=headers,
+            params=params,
             timeout=60,
         )
-        del_r.raise_for_status()
-        print(f"Deleted old Drive file: {file.get('name')} ({file['id']})")
+        response.raise_for_status()
+        data = response.json()
+        files.extend(data.get("files", []))
+        page_token = data.get("nextPageToken")
+        if not page_token:
+            break
+
+    return files
 
 
-def cleanup_old_drive_files(max_days=30):
+def cleanup_old_drive_files(keep_per_podcast=10):
+    """Keep the 10 newest files in each podcast folder; delete older extras."""
     try:
         token = drive_token()
         root_id = drive_folder(token, DRIVE_FOLDER_NAME)
-        cutoff_date = (
-            datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=max_days)
-        ).isoformat()
-
-        headers = {"Authorization": f"Bearer {token}"}
-        r = requests.get(
-            "https://www.googleapis.com/drive/v3/files",
-            headers=headers,
-            params={
-                "q": f"'{root_id}' in parents and mimeType='{FOLDER_MIME}' and trashed=false",
-                "fields": "files(id)",
-                "pageSize": 1000,
-            },
-            timeout=60,
+        folder_query = (
+            f"'{root_id}' in parents and "
+            f"mimeType='{FOLDER_MIME}' and trashed=false"
         )
-        r.raise_for_status()
-        folder_ids = [root_id] + [f["id"] for f in r.json().get("files", [])]
+        podcast_folders = list_drive_files(
+            token, folder_query, "id,name"
+        )
+        headers = {"Authorization": f"Bearer {token}"}
 
-        for fid in folder_ids:
-            delete_old_files_in_folder(token, fid, cutoff_date)
+        for folder in podcast_folders:
+            folder_id = folder["id"]
+            files_query = (
+                f"'{folder_id}' in parents and "
+                f"mimeType!='{FOLDER_MIME}' and trashed=false"
+            )
+            files = list_drive_files(
+                token,
+                files_query,
+                "id,name,createdTime",
+                order_by="createdTime desc",
+            )
+
+            # Keep the newest N files; delete only files beyond that limit.
+            for old_file in files[keep_per_podcast:]:
+                response = requests.delete(
+                    f"https://www.googleapis.com/drive/v3/files/{old_file['id']}",
+                    headers=headers,
+                    timeout=60,
+                )
+                response.raise_for_status()
+                print(
+                    f"Deleted old file from '{folder.get('name')}': "
+                    f"{old_file.get('name')}"
+                )
+
     except Exception as e:
         print(f"Failed to cleanup old Drive files: {e}")
 
@@ -313,7 +342,7 @@ def main():
         state[feed_url] = list(seen)
         save_state(state)  # שמירת מצב לאחר כל פיד
 
-    cleanup_old_drive_files(max_days=30)
+    cleanup_old_drive_files(keep_per_podcast=10)
 
 
 if __name__ == "__main__":
