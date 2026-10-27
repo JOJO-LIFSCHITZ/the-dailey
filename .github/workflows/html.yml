@@ -1,0 +1,181 @@
+name: All-in-One HTML Games Bundler & Drive Uploader
+
+on:
+  workflow_dispatch:
+    inputs:
+      zip_url:
+        description: 'Paste the ZIP Link of the project (הדבק קישור ל-ZIP הראשי)'
+        required: true
+      release_name:
+        description: 'Name for the final ZIP (שם לאוסף המשחקים)'
+        required: true
+        default: 'All-Games-Collection'
+
+jobs:
+  bundle-and-upload:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.10'
+
+      - name: Install Dependencies
+        # הוספנו את ספריית requests כדי שנוכל לדבר עם ה-API של גוגל דרייב
+        run: pip install beautifulsoup4 requests
+
+      - name: Download and Extract ZIP
+        env:
+          ZIP_URL: ${{ github.event.inputs.zip_url }}
+        run: |
+          mkdir -p workspace/extracted
+          mkdir -p workspace/bundled_games
+          cd workspace
+          wget -O project.zip "$ZIP_URL"
+          unzip project.zip -d extracted
+
+      - name: Find and Bundle EVERY HTML Game
+        run: |
+          cat << 'EOF' > workspace/bundle_all.py
+          import os, base64, re
+          from bs4 import BeautifulSoup
+          
+          start_dir = "workspace/extracted"
+          output_dir = "workspace/bundled_games"
+          
+          for root, dirs, files in os.walk(start_dir):
+              if "index.html" in files:
+                  index_path = os.path.join(root, "index.html")
+                  base_dir = root
+                  
+                  folder_name = os.path.basename(base_dir)
+                  if folder_name.endswith('-master') or folder_name.endswith('-main') or folder_name == 'extracted':
+                      game_name = "main-menu"
+                  else:
+                      game_name = folder_name
+                      
+                  game_name = re.sub(r'[^A-Za-z0-9._-]', '_', game_name)
+                  output_path = os.path.join(output_dir, f"{game_name}.html")
+                  
+                  print(f"Bundling: {index_path} -> {output_path}")
+                  
+                  with open(index_path, 'r', encoding='utf-8') as f:
+                      soup = BeautifulSoup(f, 'html.parser')
+                      
+                  for link in soup.find_all('link', rel='stylesheet'):
+                      css_href = link.get('href')
+                      if css_href:
+                          css_href = css_href.split('?')[0]
+                          css_path = os.path.normpath(os.path.join(base_dir, css_href))
+                          if os.path.exists(css_path):
+                              with open(css_path, 'r', encoding='utf-8') as css_file:
+                                  style_tag = soup.new_tag('style')
+                                  style_tag.string = css_file.read()
+                                  link.replace_with(style_tag)
+                                  
+                  for img in soup.find_all('img'):
+                      src = img.get('src')
+                      if src and not src.startswith('data:') and not src.startswith('http'):
+                          src_clean = src.split('?')[0]
+                          img_path = os.path.normpath(os.path.join(base_dir, src_clean))
+                          if os.path.exists(img_path):
+                              with open(img_path, 'rb') as img_file:
+                                  encoded = base64.b64encode(img_file.read()).decode('utf-8')
+                                  ext = os.path.splitext(img_path)[1][1:].lower()
+                                  if ext == 'jpg': ext = 'jpeg'
+                                  elif ext == 'svg': ext = 'svg+xml'
+                                  img['src'] = f"data:image/{ext};base64,{encoded}"
+                                  
+                  with open(output_path, 'w', encoding='utf-8') as f:
+                      f.write(str(soup))
+          EOF
+          python3 workspace/bundle_all.py
+
+      - name: Zip Collection and Upload to GitHub Releases
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_NAME: ${{ github.event.inputs.release_name }}
+        run: |
+          SAFE_NAME=$(echo "$RELEASE_NAME" | sed 's/[^A-Za-z0-9._-]/_/g')
+          if [ -z "$SAFE_NAME" ]; then SAFE_NAME="Games_Collection"; fi
+          
+          # שומרים את השם במשתנה סביבה כדי ששלב הגוגל דרייב יכיר אותו
+          echo "SAFE_NAME=$SAFE_NAME" >> $GITHUB_ENV
+          
+          cd workspace/bundled_games
+          zip -r "../${SAFE_NAME}.zip" *.html
+          cd ..
+          
+          TAG_NAME="collection-${GITHUB_RUN_ID}"
+          gh release create "$TAG_NAME" "${SAFE_NAME}.zip" \
+            --title "🕹️ $RELEASE_NAME" \
+            --notes "הקובץ נוצר ונארז בהצלחה, וכעת בדרכו גם ל-Google Drive!"
+
+      - name: Upload ZIP to Google Drive
+        env:
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+          GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
+        run: |
+          cat << 'EOF' > workspace/upload_gdrive.py
+          import os, requests, json
+
+          client_id = os.environ.get('GDRIVE_CLIENT_ID')
+          client_secret = os.environ.get('GDRIVE_CLIENT_SECRET')
+          refresh_token = os.environ.get('GDRIVE_REFRESH_TOKEN')
+          safe_name = os.environ.get('SAFE_NAME')
+          file_path = f"workspace/{safe_name}.zip"
+          file_name = f"{safe_name}.zip"
+          folder_name = "HTMLGAMES"
+
+          print("1. Authenticating with Google Drive...")
+          token_res = requests.post('https://oauth2.googleapis.com/token', data={
+              'client_id': client_id,
+              'client_secret': client_secret,
+              'refresh_token': refresh_token,
+              'grant_type': 'refresh_token'
+          })
+          token_res.raise_for_status()
+          access_token = token_res.json()['access_token']
+          headers = {'Authorization': f'Bearer {access_token}'}
+
+          print(f"2. Searching for folder '{folder_name}'...")
+          query = f"mimeType='application/vnd.google-apps.folder' and name='{folder_name}' and trashed=false"
+          search_res = requests.get('https://www.googleapis.com/drive/v3/files', headers=headers, params={'q': query})
+          search_res.raise_for_status()
+          files = search_res.json().get('files', [])
+
+          if files:
+              folder_id = files[0]['id']
+              print(f"--> Found existing folder! (ID: {folder_id})")
+          else:
+              print(f"--> Folder not found. Creating '{folder_name}'...")
+              folder_meta = {'name': folder_name, 'mimeType': 'application/vnd.google-apps.folder'}
+              create_res = requests.post('https://www.googleapis.com/drive/v3/files', headers=headers, json=folder_meta)
+              create_res.raise_for_status()
+              folder_id = create_res.json()['id']
+
+          print(f"3. Uploading {file_name} to Google Drive...")
+          # שימוש בהעלאה מסוג Resumable כדי לתמוך בקבצים גדולים
+          upload_meta = {'name': file_name, 'parents': [folder_id]}
+          init_res = requests.post(
+              'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable',
+              headers={'Authorization': f'Bearer {access_token}', 'Content-Type': 'application/json'},
+              json=upload_meta
+          )
+          init_res.raise_for_status()
+          upload_url = init_res.headers['Location']
+
+          with open(file_path, 'rb') as f:
+              upload_res = requests.put(upload_url, data=f)
+          upload_res.raise_for_status()
+
+          print("✅ Upload to Google Drive Completed Successfully!")
+          EOF
+          python3 workspace/upload_gdrive.py
