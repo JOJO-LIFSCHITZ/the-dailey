@@ -37,7 +37,10 @@ jobs:
           mkdir -p workspace/extracted
           mkdir -p workspace/bundled_games
           cd workspace
-          wget -O project.zip "$ZIP_URL"
+          curl -L -f -o project.zip \
+            -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36" \
+            -H "Referer: https://codepen.io/" \
+            "$ZIP_URL"
           unzip project.zip -d extracted
 
       - name: Find and Bundle EVERY HTML Game
