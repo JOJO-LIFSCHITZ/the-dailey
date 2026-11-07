@@ -66,6 +66,7 @@ GMAIL_USER = os.environ.get("GMAIL_USER")
 GMAIL_APP_PASSWORD = os.environ.get("GMAIL_APP_PASSWORD")
 TO_EMAIL = os.environ.get("TO_EMAIL") or DEFAULT_TO
 TEST_SEND = os.environ.get("TEST_SEND") == "true"
+TEST_MAX_FEEDS = 2  # במצב בדיקה מעבדים רק את הפידים הראשונים
 
 GDRIVE_CLIENT_ID = os.environ.get("GDRIVE_CLIENT_ID")
 GDRIVE_CLIENT_SECRET = os.environ.get("GDRIVE_CLIENT_SECRET")
@@ -416,6 +417,7 @@ def process_entry(feed_title, entry):
 
 def main():
     state = load_state()
+    test_count = 0
     cutoff_time = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=MAX_AGE_DAYS)
 
     for feed_url in FEEDS:
@@ -435,9 +437,13 @@ def main():
         ids = [e.get("id") or e.get("link") for e in entries]
 
         if TEST_SEND and entries:
+            if test_count >= TEST_MAX_FEEDS:
+                break
+            test_count += 1
             process_entry(feed_title, entries[0])
             state.setdefault(feed_url, ids)
             save_state(state)
+            flush_mails()
             continue
 
         if feed_url not in state:
@@ -467,7 +473,8 @@ def main():
         flush_mails()
 
     flush_mails()
-    cleanup_old_drive_files(keep_per_podcast=10)
+    if not TEST_SEND:
+        cleanup_old_drive_files(keep_per_podcast=10)
 
 
 if __name__ == "__main__":
