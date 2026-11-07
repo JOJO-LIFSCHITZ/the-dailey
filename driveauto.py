@@ -399,6 +399,17 @@ def upload_to_drive(path, filename, show_name):
     root_id = drive_folder(token, DRIVE_FOLDER_NAME)
     show_folder_id = drive_folder(token, safe_folder_name(show_name), root_id)
 
+    # אם קובץ באותו שם כבר קיים בתיקייה - לא מעלים שוב, משתמשים בקיים
+    existing = list_drive_files(
+        token,
+        f"name='{_escape_q(filename)}' and '{show_folder_id}' in parents and trashed=false",
+        "id",
+    )
+    if existing:
+        file_id = existing[0]["id"]
+        make_public(token, file_id)
+        return direct_download_url(file_id)
+
     headers = {
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json; charset=UTF-8",
