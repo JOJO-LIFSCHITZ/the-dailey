@@ -118,7 +118,7 @@ def send_download_mail(feed_title, title, download_url, episode_link=""):
         print(f"[mail skipped] {feed_title} - {title}: {download_url}")
         return
     try:
-        subject = f"[POD] [{feed_title}] {title}"
+        subject = f"[{feed_title}] {title}"
         msg = EmailMessage()
         msg["From"] = GMAIL_USER
         msg["To"] = TO_EMAIL
