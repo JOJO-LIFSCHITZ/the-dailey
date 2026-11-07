@@ -39,6 +39,7 @@ jobs:
         run: python driveauto.py
 
       - name: Save state
+        if: always()           # שומר גם אם הריצה נכשלה או בוטלה
         run: |
           git config user.name "bot"
           git config user.email "bot@users.noreply.github.com"
