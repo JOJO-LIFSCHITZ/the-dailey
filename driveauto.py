@@ -67,7 +67,8 @@ GMAIL_USER = os.environ.get("GMAIL_USER")
 GMAIL_APP_PASSWORD = os.environ.get("GMAIL_APP_PASSWORD")
 TO_EMAIL = os.environ.get("TO_EMAIL") or DEFAULT_TO
 TEST_SEND = os.environ.get("TEST_SEND") == "true"
-TEST_MAX_FEEDS = 2  # במצב בדיקה מעבדים רק את הפידים הראשונים
+TEST_MAX_FEEDS = None  # None = במצב בדיקה מעבדים את כל הפידים; מספר = רק הראשונים
+USE_GMAIL_API = False  # False = שליחה רק עם סיסמת אפליקציה (SMTP), בלי טוקן
 
 GDRIVE_CLIENT_ID = os.environ.get("GDRIVE_CLIENT_ID")
 GDRIVE_CLIENT_SECRET = os.environ.get("GDRIVE_CLIENT_SECRET")
@@ -75,6 +76,7 @@ GDRIVE_REFRESH_TOKEN = os.environ.get("GDRIVE_REFRESH_TOKEN")
 
 
 PENDING_MAILS = []
+_TOKEN_INFO_PRINTED = False
 
 
 def load_state():
@@ -116,7 +118,7 @@ def send_download_mail(feed_title, title, download_url, episode_link=""):
         print(f"[mail skipped] {feed_title} - {title}: {download_url}")
         return
     try:
-        subject = f"[{feed_title}] {title}"
+        subject = f"[POD] [{feed_title}] {title}"
         msg = EmailMessage()
         msg["From"] = GMAIL_USER
         msg["To"] = TO_EMAIL
@@ -204,9 +206,10 @@ def flush_mails():
         print("TO_EMAIL missing - download mails not sent")
         return
 
-    #_flush_via_gmail_api()
-    if not PENDING_MAILS:
-        return
+    if USE_GMAIL_API:
+        _flush_via_gmail_api()
+        if not PENDING_MAILS:
+            return
 
     if not GMAIL_USER or not GMAIL_APP_PASSWORD:
         print("SMTP credentials missing - remaining mails not sent")
@@ -250,7 +253,12 @@ def drive_token():
     if r.status_code != 200:
         print(f"OAuth Error Response: {r.text}")
     r.raise_for_status()
-    return r.json()["access_token"]
+    data = r.json()
+    global _TOKEN_INFO_PRINTED
+    if not _TOKEN_INFO_PRINTED:
+        _TOKEN_INFO_PRINTED = True
+        print(f"Token scopes: {data.get('scope')}")
+    return data["access_token"]
 
 
 def _escape_q(value):
@@ -472,7 +480,7 @@ def main():
         ids = [e.get("id") or e.get("link") for e in entries]
 
         if TEST_SEND and entries:
-            if test_count >= TEST_MAX_FEEDS:
+            if TEST_MAX_FEEDS is not None and test_count >= TEST_MAX_FEEDS:
                 break
             test_count += 1
             process_entry(feed_title, entries[0])
