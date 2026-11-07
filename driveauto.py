@@ -469,6 +469,24 @@ def process_entry(feed_title, entry):
             send_error_mail(subject, f"Could not process the episode.\nError: {e}\n{link}")
 
 
+def parse_feed(url):
+    """קורא פיד; אם הקריאה קורסת (למשל דחיסה פגומה) מנסה דרך requests בלי דחיסה."""
+    try:
+        return feedparser.parse(url)
+    except Exception as e:
+        print(f"feedparser failed for {url}: {e}")
+    try:
+        r = requests.get(
+            url,
+            headers={"User-Agent": "Mozilla/5.0", "Accept-Encoding": "identity"},
+            timeout=60,
+        )
+        return feedparser.parse(r.content)
+    except Exception as e:
+        print(f"Fallback fetch failed for {url}: {e}")
+        return feedparser.FeedParserDict(entries=[], feed={}, status=None)
+
+
 def main():
     state = load_state()
     test_count = 0
@@ -478,7 +496,7 @@ def main():
         if not feed_url.strip():
             continue
 
-        parsed = feedparser.parse(feed_url)
+        parsed = parse_feed(feed_url)
         if not parsed.entries:
             send_error_mail(
                 "Feed not working",
