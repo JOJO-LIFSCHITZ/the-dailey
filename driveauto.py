@@ -1,4 +1,5 @@
 import datetime
+import html
 import json
 import os
 import smtplib
@@ -50,9 +51,6 @@ FEEDS = [
     "https://feeds.megaphone.fm/cyberwire-daily-podcast",
     "https://feeds.acast.com/public/shows/cyber",
     "https://feeds.soundcloud.com/users/soundcloud:users:261098918/sounds.rss",
-
-    
-        
 ]
 
 DEFAULT_TO = ""
@@ -88,6 +86,7 @@ def save_state(state):
         json.dump(state, f, ensure_ascii=False, indent=2)
 
 
+# ---------- Email ----------
 def send_error_mail(subject, body):
     if not SEND_ERROR_EMAILS or not GMAIL_USER or not GMAIL_APP_PASSWORD or not TO_EMAIL:
         print(f"[error] {subject}: {body}")
@@ -103,6 +102,56 @@ def send_error_mail(subject, body):
             server.send_message(msg)
     except Exception as e:
         print(f"Failed to send error mail: {e}")
+
+
+def send_download_mail(feed_title, title, download_url, episode_link=""):
+    """שולח מייל עם כפתור הורדה ישירה (ללא קובץ מצורף)."""
+    if not GMAIL_USER or not GMAIL_APP_PASSWORD or not TO_EMAIL:
+        print(f"[mail skipped] {feed_title} - {title}: {download_url}")
+        return
+    try:
+        subject = f"[{feed_title}] {title}"
+        msg = EmailMessage()
+        msg["From"] = GMAIL_USER
+        msg["To"] = TO_EMAIL
+        msg["Subject"] = subject
+
+        # גרסת טקסט רגיל (גיבוי)
+        msg.set_content(f"{feed_title}\n{title}\n\nלהורדה ישירה:\n{download_url}\n")
+
+        # גרסת HTML עם כפתור
+        t = html.escape(title)
+        ft = html.escape(feed_title)
+        url = html.escape(download_url, quote=True)
+        extra = ""
+        if episode_link:
+            extra = (
+                f'<p style="margin-top:18px;font-size:13px;">'
+                f'<a href="{html.escape(episode_link, quote=True)}" '
+                f'style="color:#888;">לעמוד הפרק המקורי</a></p>'
+            )
+        body = f"""\
+<html>
+  <body dir="rtl" style="font-family:Arial,sans-serif;text-align:right;">
+    <p style="color:#666;margin:0 0 6px 0;">{ft}</p>
+    <h2 style="margin:0 0 18px 0;">{t}</h2>
+    <a href="{url}"
+       style="background:#1a73e8;color:#ffffff;padding:14px 28px;
+              text-decoration:none;border-radius:6px;font-size:16px;
+              font-weight:bold;display:inline-block;">
+      ⬇ הורדה ישירה
+    </a>
+    {extra}
+  </body>
+</html>
+"""
+        msg.add_alternative(body, subtype="html")
+
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
+            server.login(GMAIL_USER, GMAIL_APP_PASSWORD)
+            server.send_message(msg)
+    except Exception as e:
+        print(f"Failed to send download mail: {e}")
 
 
 # ---------- Google Drive ----------
@@ -201,9 +250,7 @@ def cleanup_old_drive_files(keep_per_podcast=10):
             f"'{root_id}' in parents and "
             f"mimeType='{FOLDER_MIME}' and trashed=false"
         )
-        podcast_folders = list_drive_files(
-            token, folder_query, "id,name"
-        )
+        podcast_folders = list_drive_files(token, folder_query, "id,name")
         headers = {"Authorization": f"Bearer {token}"}
 
         for folder in podcast_folders:
@@ -219,7 +266,6 @@ def cleanup_old_drive_files(keep_per_podcast=10):
                 order_by="createdTime desc",
             )
 
-            # Keep the newest N files; delete only files beyond that limit.
             for old_file in files[keep_per_podcast:]:
                 response = requests.delete(
                     f"https://www.googleapis.com/drive/v3/files/{old_file['id']}",
@@ -236,7 +282,27 @@ def cleanup_old_drive_files(keep_per_podcast=10):
         print(f"Failed to cleanup old Drive files: {e}")
 
 
+def make_public(token, file_id):
+    """מאפשר לכל מי שיש לו את הקישור להוריד (קריאה בלבד)."""
+    r = requests.post(
+        f"https://www.googleapis.com/drive/v3/files/{file_id}/permissions",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"role": "reader", "type": "anyone"},
+        timeout=60,
+    )
+    r.raise_for_status()
+
+
+def direct_download_url(file_id):
+    # קישור הורדה ישיר - לא פותח את ממשק Drive
+    return (
+        "https://drive.usercontent.google.com/download"
+        f"?id={file_id}&export=download&confirm=t"
+    )
+
+
 def upload_to_drive(path, filename, show_name):
+    """מעלה ל-Drive, פותח שיתוף, ומחזיר קישור הורדה ישיר."""
     token = drive_token()
     root_id = drive_folder(token, DRIVE_FOLDER_NAME)
     show_folder_id = drive_folder(token, safe_folder_name(show_name), root_id)
@@ -263,7 +329,10 @@ def upload_to_drive(path, filename, show_name):
             timeout=900,
         )
     r2.raise_for_status()
-    return r2.json().get("webViewLink")
+    file_id = r2.json()["id"]
+
+    make_public(token, file_id)
+    return direct_download_url(file_id)
 
 
 def download_podcast(url, folder):
@@ -290,8 +359,9 @@ def process_entry(feed_title, entry):
                 send_error_mail(subject, f"No audio file found.\n{link}")
                 return
             path = download_podcast(enclosures[0]["href"], tmp)
-            drive_link = upload_to_drive(path, f"{safe}.mp3", feed_title)
-            print(f"Uploaded: [{feed_title}] {title} -> {drive_link}")
+            dl_url = upload_to_drive(path, f"{safe}.mp3", feed_title)
+            print(f"Uploaded: [{feed_title}] {title} -> {dl_url}")
+            send_download_mail(feed_title, title, dl_url, link)
         except Exception as e:
             send_error_mail(subject, f"Could not process the episode.\nError: {e}\n{link}")
 
@@ -334,7 +404,6 @@ def main():
             if eid in seen:
                 continue
 
-            # סינון לפי תאריך יצירה / פרסום
             pub_parsed = entry.get("published_parsed")
             if pub_parsed:
                 entry_date = datetime.datetime.fromtimestamp(mktime(pub_parsed), tz=datetime.timezone.utc)
