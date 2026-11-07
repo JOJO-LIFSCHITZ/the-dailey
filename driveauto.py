@@ -1,3 +1,4 @@
+import base64
 import datetime
 import html
 import json
@@ -169,15 +170,49 @@ def _open_smtp(use_ssl):
     return server
 
 
+def _flush_via_gmail_api():
+    """שליחה דרך Gmail API (HTTPS) באמצעות אותו OAuth של Drive."""
+    try:
+        token = drive_token()
+    except Exception as e:
+        print(f"Gmail API: could not get token: {e}")
+        return
+    for msg in list(PENDING_MAILS):
+        try:
+            raw = base64.urlsafe_b64encode(msg.as_bytes()).decode()
+            r = requests.post(
+                "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"raw": raw},
+                timeout=60,
+            )
+            if r.status_code != 200:
+                print(f"Gmail API error {r.status_code}: {r.text[:300]}")
+                return
+            PENDING_MAILS.remove(msg)
+            print(f"Mail sent (API): {msg['Subject']}")
+        except Exception as e:
+            print(f"Gmail API failed: {e}")
+            return
+
+
 def flush_mails():
     """שולח את כל המיילים הממתינים בחיבור אחד, עם ניסיונות חוזרים."""
     if not PENDING_MAILS:
         return
-    if not GMAIL_USER or not GMAIL_APP_PASSWORD or not TO_EMAIL:
-        print("Mail credentials missing - download mails not sent")
+    if not TO_EMAIL:
+        print("TO_EMAIL missing - download mails not sent")
         return
 
-    for attempt in range(1, 5):
+    _flush_via_gmail_api()
+    if not PENDING_MAILS:
+        return
+
+    if not GMAIL_USER or not GMAIL_APP_PASSWORD:
+        print("SMTP credentials missing - remaining mails not sent")
+        return
+
+    for attempt in range(1, 3):
         if not PENDING_MAILS:
             return
         # מתחלפים בין SSL (465) ל-STARTTLS (587)
