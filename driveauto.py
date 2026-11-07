@@ -204,7 +204,7 @@ def flush_mails():
         print("TO_EMAIL missing - download mails not sent")
         return
 
-    _flush_via_gmail_api()
+    #_flush_via_gmail_api()
     if not PENDING_MAILS:
         return
 
