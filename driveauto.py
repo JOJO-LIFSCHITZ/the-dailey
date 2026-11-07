@@ -4,6 +4,7 @@ import json
 import os
 import smtplib
 import tempfile
+import time
 from email.message import EmailMessage
 from time import mktime
 
@@ -69,6 +70,9 @@ TEST_SEND = os.environ.get("TEST_SEND") == "true"
 GDRIVE_CLIENT_ID = os.environ.get("GDRIVE_CLIENT_ID")
 GDRIVE_CLIENT_SECRET = os.environ.get("GDRIVE_CLIENT_SECRET")
 GDRIVE_REFRESH_TOKEN = os.environ.get("GDRIVE_REFRESH_TOKEN")
+
+
+PENDING_MAILS = []
 
 
 def load_state():
@@ -147,11 +151,55 @@ def send_download_mail(feed_title, title, download_url, episode_link=""):
 """
         msg.add_alternative(body, subtype="html")
 
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
-            server.login(GMAIL_USER, GMAIL_APP_PASSWORD)
-            server.send_message(msg)
+        PENDING_MAILS.append(msg)
     except Exception as e:
-        print(f"Failed to send download mail: {e}")
+        print(f"Failed to build download mail: {e}")
+
+
+def _open_smtp(use_ssl):
+    if use_ssl:
+        server = smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60)
+    else:
+        server = smtplib.SMTP("smtp.gmail.com", 587, timeout=60)
+        server.ehlo()
+        server.starttls()
+        server.ehlo()
+    server.login(GMAIL_USER, GMAIL_APP_PASSWORD)
+    return server
+
+
+def flush_mails():
+    """שולח את כל המיילים הממתינים בחיבור אחד, עם ניסיונות חוזרים."""
+    if not PENDING_MAILS:
+        return
+    if not GMAIL_USER or not GMAIL_APP_PASSWORD or not TO_EMAIL:
+        print("Mail credentials missing - download mails not sent")
+        return
+
+    for attempt in range(1, 5):
+        if not PENDING_MAILS:
+            return
+        # מתחלפים בין SSL (465) ל-STARTTLS (587)
+        use_ssl = attempt % 2 == 1
+        try:
+            server = _open_smtp(use_ssl)
+            try:
+                for msg in list(PENDING_MAILS):
+                    server.send_message(msg)
+                    PENDING_MAILS.remove(msg)
+                    print(f"Mail sent: {msg['Subject']}")
+                    time.sleep(2)
+            finally:
+                try:
+                    server.quit()
+                except Exception:
+                    pass
+        except Exception as e:
+            print(f"Mail attempt {attempt} failed ({'465' if use_ssl else '587'}): {e}")
+            time.sleep(10 * attempt)
+
+    if PENDING_MAILS:
+        print(f"Could not send {len(PENDING_MAILS)} mails after retries")
 
 
 # ---------- Google Drive ----------
@@ -416,7 +464,9 @@ def main():
 
         state[feed_url] = list(seen)
         save_state(state)  # שמירת מצב לאחר כל פיד
+        flush_mails()
 
+    flush_mails()
     cleanup_old_drive_files(keep_per_podcast=10)
 
 
