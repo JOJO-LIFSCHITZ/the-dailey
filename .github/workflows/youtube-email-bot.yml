@@ -5,37 +5,478 @@ on:
     - cron: '*/5 * * * *'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+# ריצה אחת בכל רגע נתון; ריצות נוספות ממתינות ולא מבטלות הורדה שרצה
+concurrency:
+  group: yt-email-bot
+  cancel-in-progress: false
+
 jobs:
   run-bot:
     runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+    timeout-minutes: 30
+    env:
+      GMAIL_USER: ${{ secrets.GMAIL_USER }}
+      GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+      TO_EMAIL: ${{ secrets.TO_EMAIL }}
+      GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+      GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+      GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
+      YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
+      # "0" מבטל את בדיקת האימות של השולח (DKIM/SPF) אם היא חוסמת מיילים לגיטימיים
+      REQUIRE_AUTH: "1"
 
+    steps:
+      # ---------------------------------------------------------------
+      # שלב 1: כתיבת הסקריפט (אין צורך ב-checkout)
+      # ---------------------------------------------------------------
+      - name: Write bot script
+        run: |
+          cat > bot.py << 'PYEOF'
+          import base64
+          import email
+          import glob
+          import html
+          import imaplib
+          import json
+          import mimetypes
+          import os
+          import re
+          import shutil
+          import smtplib
+          import subprocess
+          import sys
+          import time
+          import traceback
+          from email.header import decode_header, make_header
+          from email.message import EmailMessage
+          from urllib.parse import urlparse
+
+          try:
+              import requests
+          except ImportError:  # בשלב הבדיקה המוקדמת requests לא נדרש
+              requests = None
+
+          GMAIL = os.environ.get("GMAIL_USER", "")
+          APP_PW = os.environ.get("GMAIL_APP_PASSWORD", "")
+          TO_EMAIL = os.environ.get("TO_EMAIL", "").strip().lower()
+          REQUIRE_AUTH = os.environ.get("REQUIRE_AUTH", "1") != "0"
+
+          CLIENT_ID = os.environ.get("GDRIVE_CLIENT_ID")
+          CLIENT_SECRET = os.environ.get("GDRIVE_CLIENT_SECRET")
+          REFRESH_TOKEN = os.environ.get("GDRIVE_REFRESH_TOKEN")
+          YT_COOKIES = os.environ.get("YOUTUBE_COOKIES")
+          DRIVE_FOLDER_NAME = "YT"
+          COOKIES_PATH = "cookies.txt"
+
+          if not GMAIL or not APP_PW:
+              sys.exit("GMAIL_USER / GMAIL_APP_PASSWORD are missing")
+          if not TO_EMAIL:
+              sys.exit("TO_EMAIL secret is empty - refusing to run")
+
+          SUBJ_RE = re.compile(r"(?<![a-z0-9])yt([345]?)(?![a-z0-9])")
+          MODES = {"": ["audio", "video"], "3": ["audio"], "4": ["video"], "5": ["html5"]}
+          URL_RE = re.compile(r"https?://[^\s<>\"'\)\]]+")
+
+
+          # ---------------- IMAP ----------------
+          def connect():
+              imap = imaplib.IMAP4_SSL("imap.gmail.com")
+              imap.login(GMAIL, APP_PW)
+              folder = "INBOX"
+              _, folders = imap.list()
+              for f in folders or []:
+                  line = f.decode(errors="replace")
+                  if "\\All" in line:
+                      folder = line.rsplit(' "/" ', 1)[-1]
+                      break
+              try:
+                  typ, _ = imap.select(folder)
+              except imaplib.IMAP4.error:
+                  typ = "NO"
+              if typ != "OK":
+                  imap.select("INBOX")
+              return imap
+
+
+          def decode_text(part):
+              data = part.get_payload(decode=True) or b""
+              try:
+                  return data.decode(part.get_content_charset() or "utf-8", errors="replace")
+              except LookupError:
+                  return data.decode("utf-8", errors="replace")
+
+
+          def get_texts(msg):
+              plain, htm = "", ""
+              for p in msg.walk():
+                  if p.get_filename():
+                      continue
+                  ct = p.get_content_type()
+                  if ct == "text/plain":
+                      plain += decode_text(p) + "\n"
+                  elif ct == "text/html":
+                      htm += decode_text(p) + "\n"
+              return plain, htm
+
+
+          def extract_url(*texts):
+              for text in texts:
+                  for u in URL_RE.findall(text or ""):
+                      u = html.unescape(u).rstrip(".,;:!?")
+                      host = (urlparse(u).hostname or "").lower()
+                      if host == "youtu.be" or host == "youtube.com" or host.endswith(".youtube.com"):
+                          return u
+              return None
+
+
+          def authenticated(msg):
+              if not REQUIRE_AUTH:
+                  return True
+              headers = msg.get_all("Authentication-Results") or []
+              if not headers:
+                  return False
+              top = headers[0].lower()  # הכותרת העליונה היא זו ש-Gmail הוסיף
+              return "dkim=pass" in top or "spf=pass" in top
+
+
+          def find_jobs(imap):
+              """מחזיר רשימת (num, subject, modes, url) בלי לסמן כנקרא."""
+              _, data = imap.search(None, "UNSEEN", "FROM", f'"{TO_EMAIL}"')
+              jobs = []
+              for num in (data[0] or b"").split():
+                  _, md = imap.fetch(num, "(BODY.PEEK[])")
+                  if not md or not md[0] or not isinstance(md[0], tuple):
+                      continue
+                  msg = email.message_from_bytes(md[0][1])
+                  if msg.get("X-YT-Bot"):
+                      continue
+                  subject = str(make_header(decode_header(msg.get("Subject", "")))).strip()
+                  low = subject.lower()
+                  if low.startswith("re:"):
+                      continue
+                  m = SUBJ_RE.search(low)
+                  if not m:
+                      continue
+                  if not authenticated(msg):
+                      print(f"skip message {num.decode()}: sender not authenticated")
+                      continue
+                  plain, htm = get_texts(msg)
+                  url = extract_url(plain, htm, subject)
+                  if not url:
+                      continue
+                  jobs.append((num, subject, MODES[m.group(1)], url))
+              return jobs
+
+
+          # ---------------- Mail ----------------
+          def send_mail(subject, body):
+              m = EmailMessage()
+              m["From"] = GMAIL
+              m["To"] = TO_EMAIL
+              m["Subject"] = f"Re: {subject}"
+              m["X-YT-Bot"] = "1"
+              m.set_content(body)
+              with smtplib.SMTP_SSL("smtp.gmail.com", 465) as s:
+                  s.login(GMAIL, APP_PW)
+                  s.send_message(m)
+
+
+          # ---------------- Drive ----------------
+          def get_token():
+              r = requests.post(
+                  "https://oauth2.googleapis.com/token",
+                  data={
+                      "client_id": CLIENT_ID,
+                      "client_secret": CLIENT_SECRET,
+                      "refresh_token": REFRESH_TOKEN,
+                      "grant_type": "refresh_token",
+                  },
+                  timeout=60,
+              )
+              if r.status_code != 200:
+                  raise RuntimeError(f"Drive token error {r.status_code}: {r.text[:300]}")
+              return r.json()["access_token"]
+
+
+          def get_or_create_folder(token, name):
+              h = {"Authorization": f"Bearer {token}"}
+              q = f"name='{name}' and mimeType='application/vnd.google-apps.folder' and trashed=false"
+              r = requests.get(
+                  "https://www.googleapis.com/drive/v3/files",
+                  headers=h,
+                  params={"q": q, "fields": "files(id)"},
+                  timeout=60,
+              )
+              r.raise_for_status()
+              files = r.json().get("files", [])
+              if files:
+                  return files[0]["id"]
+              r = requests.post(
+                  "https://www.googleapis.com/drive/v3/files",
+                  headers=h,
+                  json={"name": name, "mimeType": "application/vnd.google-apps.folder"},
+                  timeout=60,
+              )
+              r.raise_for_status()
+              return r.json()["id"]
+
+
+          def upload(path, folder_id):
+              """העלאה resumable במקטעים - מתאימה לקבצים גדולים."""
+              token = get_token()
+              name = os.path.basename(path)
+              mime = mimetypes.guess_type(path)[0] or "application/octet-stream"
+              size = os.path.getsize(path)
+              if size == 0:
+                  raise RuntimeError("Output file is empty")
+              r = requests.post(
+                  "https://www.googleapis.com/upload/drive/v3/files"
+                  "?uploadType=resumable&fields=id,webViewLink,webContentLink",
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Content-Type": "application/json; charset=UTF-8",
+                      "X-Upload-Content-Type": mime,
+                      "X-Upload-Content-Length": str(size),
+                  },
+                  data=json.dumps({"name": name, "parents": [folder_id]}).encode("utf-8"),
+                  timeout=60,
+              )
+              r.raise_for_status()
+              session = r.headers["Location"]
+
+              chunk_size = 8 * 1024 * 1024  # כפולה של 256KB
+              pos = 0
+              with open(path, "rb") as f:
+                  while pos < size:
+                      f.seek(pos)
+                      chunk = f.read(chunk_size)
+                      end = pos + len(chunk) - 1
+                      headers = {
+                          "Content-Length": str(len(chunk)),
+                          "Content-Range": f"bytes {pos}-{end}/{size}",
+                      }
+                      for attempt in range(5):
+                          try:
+                              resp = requests.put(session, headers=headers, data=chunk, timeout=300)
+                          except requests.RequestException:
+                              time.sleep(3 * (attempt + 1))
+                              continue
+                          if resp.status_code in (200, 201):
+                              return resp.json()
+                          if resp.status_code == 308:
+                              break
+                          if resp.status_code in (500, 502, 503, 504):
+                              time.sleep(3 * (attempt + 1))
+                              continue
+                          raise RuntimeError(f"Drive upload error {resp.status_code}: {resp.text[:300]}")
+                      else:
+                          raise RuntimeError("Drive upload failed after retries")
+                      pos = end + 1
+              raise RuntimeError("Drive upload ended without a final response")
+
+
+          # ---------------- yt-dlp ----------------
+          def download(url, mode, outdir):
+              os.makedirs(outdir, exist_ok=True)
+              cmd = [
+                  "yt-dlp",
+                  "--no-playlist",
+                  "--force-ipv4",
+                  "--no-progress",
+                  "--windows-filenames",
+                  "--trim-filenames", "120",
+                  "--js-runtimes", "deno",
+                  "--remote-components", "ejs:github",
+                  "--extractor-args", "youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416",
+                  "-o", f"{outdir}/%(title)s [%(id)s].%(ext)s",
+              ]
+              if os.path.exists(COOKIES_PATH):
+                  cmd += ["--cookies", COOKIES_PATH]
+              if mode == "audio":
+                  cmd += ["-f", "ba/b", "--extract-audio", "--audio-format", "mp3"]
+              else:
+                  cmd += [
+                      "-f", "bv*[height<=720]+ba/b[height<=720]/b",
+                      "--merge-output-format", "mp4",
+                  ]
+              cmd.append(url)
+
+              last_err = ""
+              for attempt in range(2):
+                  res = subprocess.run(cmd, capture_output=True, text=True)
+                  print(res.stdout[-2000:])
+                  if res.returncode == 0:
+                      break
+                  last_err = (res.stderr or res.stdout)[-800:]
+                  print(res.stderr[-2000:], file=sys.stderr)
+                  time.sleep(5)
+              else:
+                  raise RuntimeError(f"yt-dlp failed:\n{last_err}")
+
+              files = [
+                  p for p in glob.glob(f"{outdir}/*")
+                  if not p.endswith((".part", ".ytdl", ".temp"))
+              ]
+              if not files:
+                  raise RuntimeError("yt-dlp finished but produced no file")
+              return files
+
+
+          def make_html(mp4_path):
+              title = html.escape(os.path.splitext(os.path.basename(mp4_path))[0])
+              out = os.path.splitext(mp4_path)[0] + ".html"
+              head = (
+                  "<!doctype html><html lang='he' dir='rtl'><head><meta charset='utf-8'>"
+                  "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                  f"<title>{title}</title></head>"
+                  "<body style='background:#121212;color:#fff;text-align:center;margin:0;'>"
+                  "<video controls playsinline style='width:100%;max-width:800px;'>"
+                  "<source src='data:video/mp4;base64,"
+              )
+              tail = "' type='video/mp4'></video></body></html>"
+              with open(mp4_path, "rb") as src, open(out, "w", encoding="utf-8") as dst:
+                  dst.write(head)
+                  while True:
+                      chunk = src.read(3 * 1024 * 1024)  # כפולה של 3 - בלי ריפוד באמצע
+                      if not chunk:
+                          break
+                      dst.write(base64.b64encode(chunk).decode("ascii"))
+                  dst.write(tail)
+              return out
+
+
+          # ---------------- Main flows ----------------
+          def check():
+              imap = connect()
+              try:
+                  jobs = find_jobs(imap)
+              finally:
+                  try:
+                      imap.logout()
+                  except Exception:
+                      pass
+              has_work = "true" if jobs else "false"
+              print(f"pending jobs: {len(jobs)}")
+              out = os.environ.get("GITHUB_OUTPUT")
+              if out:
+                  with open(out, "a") as f:
+                      f.write(f"has_work={has_work}\n")
+
+
+          def process(url, modes, workdir, folder_id):
+              lines = []
+              for mode in modes:
+                  files = download(url, mode, f"{workdir}/{mode}")
+                  for fp in files:
+                      is_html = False
+                      if mode == "html5" and fp.endswith(".mp4"):
+                          new_fp = make_html(fp)
+                          os.remove(fp)
+                          fp = new_fp
+                          is_html = True
+                      info = upload(fp, folder_id)
+                      if is_html:
+                          # קובץ HTML ב-Drive מוצג כקוד, לכן נותנים קישור הורדה
+                          link = info.get("webContentLink") or info.get("webViewLink")
+                      else:
+                          link = info.get("webViewLink") or info.get("webContentLink")
+                      lines.append(f"{os.path.basename(fp)}\n{link}")
+                      os.remove(fp)
+              return lines
+
+
+          def run():
+              if YT_COOKIES:
+                  with open(COOKIES_PATH, "w", encoding="utf-8") as f:
+                      f.write(YT_COOKIES)
+                  os.chmod(COOKIES_PATH, 0o600)
+
+              imap = connect()
+              try:
+                  jobs = find_jobs(imap)
+                  print(f"jobs to process: {len(jobs)}")
+                  if not jobs:
+                      return
+                  folder_id = get_or_create_folder(get_token(), DRIVE_FOLDER_NAME)
+
+                  for num, subject, modes, url in jobs:
+                      # מסמנים כנקרא לפני העיבוד כדי שבקשה בעייתית לא תיתקע בלולאה אינסופית
+                      imap.store(num, "+FLAGS", "\\Seen")
+                      workdir = f"download/{num.decode()}"
+                      try:
+                          lines = process(url, modes, workdir, folder_id)
+                          body = (
+                              "הקובץ ירד בהצלחה והועלה לתיקיית YT בדרייב.\n\n"
+                              "קישור לצפייה/הורדה:\n\n" + "\n\n".join(lines)
+                          )
+                          send_mail(subject, body)
+                      except Exception as e:
+                          traceback.print_exc()
+                          try:
+                              send_mail(
+                                  subject,
+                                  f"ההורדה נכשלה.\n\nקישור: {url}\n\nשגיאה:\n{str(e)[:1500]}",
+                              )
+                          except Exception:
+                              traceback.print_exc()
+                      finally:
+                          shutil.rmtree(workdir, ignore_errors=True)
+              finally:
+                  try:
+                      imap.logout()
+                  except Exception:
+                      pass
+                  if os.path.exists(COOKIES_PATH):
+                      os.remove(COOKIES_PATH)
+
+
+          if __name__ == "__main__":
+              mode = sys.argv[1] if len(sys.argv) > 1 else "run"
+              if mode == "check":
+                  check()
+              else:
+                  run()
+          PYEOF
+
+      # ---------------------------------------------------------------
+      # שלב 2: בדיקה זולה - האם יש בכלל בקשה חדשה? (כמה שניות)
+      # ---------------------------------------------------------------
+      - name: Check inbox
+        id: check
+        run: python3 bot.py check
+
+      # ---------------------------------------------------------------
+      # מכאן והלאה - רק אם יש עבודה
+      # ---------------------------------------------------------------
       - name: Set up Python
+        if: steps.check.outputs.has_work == 'true'
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.12'
 
       - name: Setup Node.js
+        if: steps.check.outputs.has_work == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 24
 
       - name: Setup Deno
+        if: steps.check.outputs.has_work == 'true'
         uses: denoland/setup-deno@v2
         with:
           deno-version: 2.x
 
       - name: Install dependencies
+        if: steps.check.outputs.has_work == 'true'
         run: |
           python -m pip install --upgrade pip
-          pip install yt-dlp requests
-
-      - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+          pip install -U "yt-dlp[default]" requests
 
       - name: Install BGUtil server & plugin
+        if: steps.check.outputs.has_work == 'true'
         run: |
           set -e
           BGUTIL_VERSION="2.0.2"
@@ -47,29 +488,22 @@ jobs:
           cd "$HOME/bgutil-ytdlp-pot-provider/server"
           npm ci
           npx tsc
-          pip install "bgutil-ytdlp-pot-provider==2.0.2"
+          pip install "bgutil-ytdlp-pot-provider==$BGUTIL_VERSION"
 
-      - name: Start BGUtil and Run Bot
-        env:
-          GMAIL_USER: ${{ secrets.GMAIL_USER }}
-          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
-          TO_EMAIL: ${{ secrets.TO_EMAIL }}
-          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
-          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
-          GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
-          YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
+      - name: Start BGUtil and run bot
+        if: steps.check.outputs.has_work == 'true'
         run: |
           set -e
-          
-          # הפעלת שרת ה-BGUtil ברקע
+
           cd "$HOME/bgutil-ytdlp-pot-provider/server"
           nohup node build/main.js --host 127.0.0.1 --port 4416 > "$HOME/bgutil.log" 2>&1 &
           BGUTIL_PID=$!
+          trap 'kill "$BGUTIL_PID" 2>/dev/null || true' EXIT
 
           echo "Waiting for BGUtil..."
           ready=false
           for i in {1..15}; do
-            if curl -s http://127.0.0.1:4416/ > /dev/null 2>&1; then
+            if curl -s -o /dev/null http://127.0.0.1:4416/; then
               ready=true
               break
             fi
@@ -81,178 +515,7 @@ jobs:
             cat "$HOME/bgutil.log" || true
             exit 1
           fi
-          echo "BGUtil is running successfully."
+          echo "BGUtil is running."
 
-          # חזרה לספריית הפרויקט והרצת סקריפט הפייתון
           cd "$GITHUB_WORKSPACE"
-          python3 - << 'EOF'
-          import imaplib, smtplib, email, os, re, subprocess, base64, requests, json, glob
-          from email.message import EmailMessage
-          from email.header import decode_header, make_header
-          from email.utils import parseaddr
-
-          GMAIL = os.environ.get("GMAIL_USER")
-          APP_PW = os.environ.get("GMAIL_APP_PASSWORD")
-          TO_EMAIL = os.environ.get("TO_EMAIL", "").strip().lower()
-          
-          CLIENT_ID = os.environ.get("GDRIVE_CLIENT_ID")
-          CLIENT_SECRET = os.environ.get("GDRIVE_CLIENT_SECRET")
-          REFRESH_TOKEN = os.environ.get("GDRIVE_REFRESH_TOKEN")
-          YT_COOKIES = os.environ.get("YOUTUBE_COOKIES")
-          DRIVE_FOLDER_NAME = "YT"
-
-          cookies_path = "cookies.txt"
-          if YT_COOKIES:
-              with open(cookies_path, "w", encoding="utf-8") as f:
-                  f.write(YT_COOKIES)
-
-          def get_drive_token():
-              url = "https://oauth2.googleapis.com/token"
-              data = {
-                  "client_id": CLIENT_ID,
-                  "client_secret": CLIENT_SECRET,
-                  "refresh_token": REFRESH_TOKEN,
-                  "grant_type": "refresh_token"
-              }
-              r = requests.post(url, data=data)
-              return r.json().get("access_token")
-
-          def get_or_create_drive_folder(token, folder_name):
-              headers = {"Authorization": f"Bearer {token}"}
-              q = f"name='{folder_name}' and mimeType='application/vnd.google-apps.folder' and trashed=false"
-              r = requests.get("https://www.googleapis.com/drive/v3/files", headers=headers, params={"q": q})
-              files = r.json().get("files", [])
-              if files:
-                  return files[0]["id"]
-              meta = {"name": folder_name, "mimeType": "application/vnd.google-apps.folder"}
-              r = requests.post("https://www.googleapis.com/drive/v3/files", headers=headers, json=meta)
-              return r.json().get("id")
-
-          def upload_to_drive(file_path, token, folder_id):
-              headers = {"Authorization": f"Bearer {token}"}
-              meta = {"name": os.path.basename(file_path), "parents": [folder_id]}
-              r = requests.post(
-                  "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
-                  headers={"Authorization": f"Bearer {token}"},
-                  files={'metadata': (None, json.dumps(meta), 'application/json'), 'file': open(file_path, 'rb')}
-              )
-              file_info = r.json()
-              file_id = file_info.get("id")
-              r2 = requests.get(f"https://www.googleapis.com/drive/v3/files/{file_id}?fields=webViewLink,webContentLink", headers=headers)
-              info = r2.json()
-              return info.get("webViewLink") or info.get("webContentLink")
-
-          def get_body(msg):
-              parts = msg.walk() if msg.is_multipart() else [msg]
-              for p in parts:
-                  if p.get_content_type() == "text/plain" and not p.get_filename():
-                      data = p.get_payload(decode=True) or b""
-                      return data.decode(p.get_content_charset() or "utf-8", errors="replace")
-              return ""
-
-          def extract_url(text):
-              urls = re.findall(r'(https?://[^\s]+)', text)
-              for u in urls:
-                  if "youtube.com" in u or "youtu.be" in u:
-                      return u
-              return None
-
-          def send_mail(to, subject, link):
-              m = EmailMessage()
-              m["From"] = GMAIL
-              m["To"] = to
-              m["Subject"] = f"Re: {subject}"
-              body = f"הקובץ ירד בהצלחה והועלה לתיקיית YT בדרייב.\n\nקישור לצפייה/הורדה:\n{link}"
-              m.set_content(body)
-              with smtplib.SMTP_SSL("smtp.gmail.com", 465) as s:
-                  s.login(GMAIL, APP_PW)
-                  s.send_message(m)
-
-          def main():
-              imap = imaplib.IMAP4_SSL("imap.gmail.com")
-              imap.login(GMAIL, APP_PW)
-              _, folders = imap.list()
-              folder = "INBOX"
-              for f in folders or []:
-                  line = f.decode(errors="replace")
-                  if "\\All" in line:
-                      folder = line.rsplit(' "/" ', 1)[-1]
-                      break
-              imap.select(folder)
-
-              _, data = imap.search(None, "UNSEEN", "FROM", f'"{TO_EMAIL}"')
-              for num in data[0].split():
-                  _, msgdata = imap.fetch(num, "(BODY.PEEK[])")
-                  msg = email.message_from_bytes(msgdata[0][1])
-                  raw_subject = str(make_header(decode_header(msg.get("Subject", "")))).strip()
-                  subj_lower = raw_subject.lower()
-
-                  if not any(k in subj_lower for k in ["yt", "yt3", "yt4", "yt5"]):
-                      continue
-
-                  imap.store(num, "+FLAGS", "\\Seen")
-                  url = extract_url(get_body(msg))
-                  if not url:
-                      continue
-
-                  os.makedirs("download", exist_ok=True)
-                  
-                  modes = []
-                  if "yt3" in subj_lower:
-                      modes = ["audio"]
-                  elif "yt4" in subj_lower:
-                      modes = ["video"]
-                  elif "yt5" in subj_lower:
-                      modes = ["html5"]
-                  elif "yt" in subj_lower:
-                      modes = ["audio", "video"]
-
-                  token = get_drive_token()
-                  folder_id = get_or_create_drive_folder(token, DRIVE_FOLDER_NAME)
-
-                  for m in modes:
-                      cmd = [
-                          "yt-dlp",
-                          "--force-ipv4",
-                          "--js-runtimes", "deno",
-                          "--remote-components", "ejs:github",
-                          "--extractor-args", "youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416"
-                      ]
-                      if os.path.exists(cookies_path):
-                          cmd.extend(["--cookies", cookies_path])
-
-                      if m == "audio":
-                          cmd.extend(["--extract-audio", "--audio-format", "mp3", "--output", "download/%(title)s.%(ext)s", "--restrict-filenames", url])
-                      elif m in ["video", "html5"]:
-                          cmd.extend(["--format", "bv*[height<=720]+ba/b[height<=720]/b", "--merge-output-format", "mp4", "--output", "download/%(title)s.%(ext)s", "--restrict-filenames", url])
-                      
-                      subprocess.run(cmd, check=True)
-
-                  links = []
-                  for fp in glob.glob("download/*"):
-                      if "yt5" in subj_lower and fp.endswith(".mp4"):
-                          title = os.path.splitext(os.path.basename(fp))[0]
-                          out_html = f"download/{title}.html"
-                          with open(fp, "rb") as f:
-                              b64 = base64.b64encode(f.read()).decode("ascii")
-                          html_content = f"<!doctype html><html lang='he' dir='rtl'><head><meta charset='utf-8'><title>{title}</title></head><body style='background:#121212;color:#fff;text-align:center;'><video controls playsinline style='width:100%;max-width:800px;'><source src='data:video/mp4;base64,{b64}' type='video/mp4'></video></body></html>"
-                          with open(out_html, "w", encoding="utf-8") as hf:
-                              hf.write(html_content)
-                          os.remove(fp)
-                          fp = out_html
-
-                      link = upload_to_drive(fp, token, folder_id)
-                      links.append(link)
-
-                  send_mail(parseaddr(msg["From"])[1], raw_subject, "\n".join(links))
-                  for fp in glob.glob("download/*"):
-                      os.remove(fp)
-
-              imap.logout()
-
-          if __name__ == "__main__":
-              main()
-          EOF
-
-          # עצירת שרת ה-BGUtil בסיום
-          kill "$BGUTIL_PID" || true
+          python3 bot.py run
