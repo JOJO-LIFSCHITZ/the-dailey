@@ -35,7 +35,7 @@ jobs:
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
-      - name: Install BGUtil server
+      - name: Install BGUtil server & plugin
         run: |
           set -e
           BGUTIL_VERSION="2.0.2"
@@ -47,32 +47,9 @@ jobs:
           cd "$HOME/bgutil-ytdlp-pot-provider/server"
           npm ci
           npx tsc
-
-      - name: Install BGUtil plugin
-        run: |
           pip install "bgutil-ytdlp-pot-provider==2.0.2"
 
-      - name: Start BGUtil server
-        run: |
-          cd "$HOME/bgutil-ytdlp-pot-provider/server"
-          nohup node build/main.js \
-            --host 127.0.0.1 \
-            --port 4416 \
-            > "$HOME/bgutil.log" 2>&1 &
-          BGUTIL_PID=$!
-          echo "Waiting for BGUtil..."
-          for i in {1..15}; do
-            if kill -0 "$BGUTIL_PID" 2>/dev/null; then
-              echo "BGUtil is running."
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "BGUtil failed to start."
-          cat "$HOME/bgutil.log" || true
-          exit 1
-
-      - name: Run Email YouTube Bot
+      - name: Start BGUtil and Run Bot
         env:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
@@ -82,6 +59,32 @@ jobs:
           GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
           YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
         run: |
+          set -e
+          
+          # הפעלת שרת ה-BGUtil ברקע
+          cd "$HOME/bgutil-ytdlp-pot-provider/server"
+          nohup node build/main.js --host 127.0.0.1 --port 4416 > "$HOME/bgutil.log" 2>&1 &
+          BGUTIL_PID=$!
+
+          echo "Waiting for BGUtil..."
+          ready=false
+          for i in {1..15}; do
+            if curl -s http://127.0.0.1:4416/ > /dev/null 2>&1; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "$ready" = "false" ]; then
+            echo "BGUtil failed to start."
+            cat "$HOME/bgutil.log" || true
+            exit 1
+          fi
+          echo "BGUtil is running successfully."
+
+          # חזרה לספריית הפרויקט והרצת סקריפט הפייתון
+          cd "$GITHUB_WORKSPACE"
           python3 - << 'EOF'
           import imaplib, smtplib, email, os, re, subprocess, base64, requests, json, glob
           from email.message import EmailMessage
@@ -250,3 +253,6 @@ jobs:
           if __name__ == "__main__":
               main()
           EOF
+
+          # עצירת שרת ה-BGUtil בסיום
+          kill "$BGUTIL_PID" || true
