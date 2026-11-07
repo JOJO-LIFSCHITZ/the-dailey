@@ -17,6 +17,16 @@ jobs:
         with:
           python-version: '3.10'
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: 2.x
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -24,6 +34,43 @@ jobs:
 
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Install BGUtil server
+        run: |
+          set -e
+          BGUTIL_VERSION="2.0.2"
+          git clone \
+            --single-branch \
+            --branch "$BGUTIL_VERSION" \
+            https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git \
+            "$HOME/bgutil-ytdlp-pot-provider"
+          cd "$HOME/bgutil-ytdlp-pot-provider/server"
+          npm ci
+          npx tsc
+
+      - name: Install BGUtil plugin
+        run: |
+          pip install "bgutil-ytdlp-pot-provider==2.0.2"
+
+      - name: Start BGUtil server
+        run: |
+          cd "$HOME/bgutil-ytdlp-pot-provider/server"
+          nohup node build/main.js \
+            --host 127.0.0.1 \
+            --port 4416 \
+            > "$HOME/bgutil.log" 2>&1 &
+          BGUTIL_PID=$!
+          echo "Waiting for BGUtil..."
+          for i in {1..15}; do
+            if kill -0 "$BGUTIL_PID" 2>/dev/null; then
+              echo "BGUtil is running."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "BGUtil failed to start."
+          cat "$HOME/bgutil.log" || true
+          exit 1
 
       - name: Run Email YouTube Bot
         env:
@@ -161,7 +208,13 @@ jobs:
                   folder_id = get_or_create_drive_folder(token, DRIVE_FOLDER_NAME)
 
                   for m in modes:
-                      cmd = ["yt-dlp", "--force-ipv4"]
+                      cmd = [
+                          "yt-dlp",
+                          "--force-ipv4",
+                          "--js-runtimes", "deno",
+                          "--remote-components", "ejs:github",
+                          "--extractor-args", "youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416"
+                      ]
                       if os.path.exists(cookies_path):
                           cmd.extend(["--cookies", cookies_path])
 
