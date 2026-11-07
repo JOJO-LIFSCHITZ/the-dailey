@@ -137,7 +137,9 @@ jobs:
                   return True
               headers = msg.get_all("Authentication-Results") or []
               if not headers:
-                  return False
+                  # מייל שנשלח מתוך החשבון עצמו (לעצמך) לא מקבל כותרת כזו.
+                  # מייל חיצוני תמיד מקבל אותה מ-Gmail, ולכן הוא עדיין נבדק.
+                  return True
               top = headers[0].lower()  # הכותרת העליונה היא זו ש-Gmail הוסיף
               return "dkim=pass" in top or "spf=pass" in top
 
