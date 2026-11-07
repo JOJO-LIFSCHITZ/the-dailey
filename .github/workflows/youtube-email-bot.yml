@@ -1,0 +1,199 @@
+name: YouTube Email Bot
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  run-bot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install yt-dlp requests
+
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Run Email YouTube Bot
+        env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          TO_EMAIL: ${{ secrets.TO_EMAIL }}
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+          GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
+          YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
+        run: |
+          python3 - << 'EOF'
+          import imaplib, smtplib, email, os, re, subprocess, base64, requests, json, glob
+          from email.message import EmailMessage
+          from email.header import decode_header, make_header
+          from email.utils import parseaddr
+
+          GMAIL = os.environ.get("GMAIL_USER")
+          APP_PW = os.environ.get("GMAIL_APP_PASSWORD")
+          TO_EMAIL = os.environ.get("TO_EMAIL", "").strip().lower()
+          
+          CLIENT_ID = os.environ.get("GDRIVE_CLIENT_ID")
+          CLIENT_SECRET = os.environ.get("GDRIVE_CLIENT_SECRET")
+          REFRESH_TOKEN = os.environ.get("GDRIVE_REFRESH_TOKEN")
+          YT_COOKIES = os.environ.get("YOUTUBE_COOKIES")
+          DRIVE_FOLDER_NAME = "YT"
+
+          cookies_path = "cookies.txt"
+          if YT_COOKIES:
+              with open(cookies_path, "w", encoding="utf-8") as f:
+                  f.write(YT_COOKIES)
+
+          def get_drive_token():
+              url = "https://oauth2.googleapis.com/token"
+              data = {
+                  "client_id": CLIENT_ID,
+                  "client_secret": CLIENT_SECRET,
+                  "refresh_token": REFRESH_TOKEN,
+                  "grant_type": "refresh_token"
+              }
+              r = requests.post(url, data=data)
+              return r.json().get("access_token")
+
+          def get_or_create_drive_folder(token, folder_name):
+              headers = {"Authorization": f"Bearer {token}"}
+              q = f"name='{folder_name}' and mimeType='application/vnd.google-apps.folder' and trashed=false"
+              r = requests.get("https://www.googleapis.com/drive/v3/files", headers=headers, params={"q": q})
+              files = r.json().get("files", [])
+              if files:
+                  return files[0]["id"]
+              meta = {"name": folder_name, "mimeType": "application/vnd.google-apps.folder"}
+              r = requests.post("https://www.googleapis.com/drive/v3/files", headers=headers, json=meta)
+              return r.json().get("id")
+
+          def upload_to_drive(file_path, token, folder_id):
+              headers = {"Authorization": f"Bearer {token}"}
+              meta = {"name": os.path.basename(file_path), "parents": [folder_id]}
+              r = requests.post(
+                  "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+                  headers={"Authorization": f"Bearer {token}"},
+                  files={'metadata': (None, json.dumps(meta), 'application/json'), 'file': open(file_path, 'rb')}
+              )
+              file_info = r.json()
+              file_id = file_info.get("id")
+              r2 = requests.get(f"https://www.googleapis.com/drive/v3/files/{file_id}?fields=webViewLink,webContentLink", headers=headers)
+              info = r2.json()
+              return info.get("webViewLink") or info.get("webContentLink")
+
+          def get_body(msg):
+              parts = msg.walk() if msg.is_multipart() else [msg]
+              for p in parts:
+                  if p.get_content_type() == "text/plain" and not p.get_filename():
+                      data = p.get_payload(decode=True) or b""
+                      return data.decode(p.get_content_charset() or "utf-8", errors="replace")
+              return ""
+
+          def extract_url(text):
+              urls = re.findall(r'(https?://[^\s]+)', text)
+              for u in urls:
+                  if "youtube.com" in u or "youtu.be" in u:
+                      return u
+              return None
+
+          def send_mail(to, subject, link):
+              m = EmailMessage()
+              m["From"] = GMAIL
+              m["To"] = to
+              m["Subject"] = f"Re: {subject}"
+              body = f"הקובץ ירד בהצלחה והועלה לתיקיית YT בדרייב.\n\nקישור לצפייה/הורדה:\n{link}"
+              m.set_content(body)
+              with smtplib.SMTP_SSL("smtp.gmail.com", 465) as s:
+                  s.login(GMAIL, APP_PW)
+                  s.send_message(m)
+
+          def main():
+              imap = imaplib.IMAP4_SSL("imap.gmail.com")
+              imap.login(GMAIL, APP_PW)
+              _, folders = imap.list()
+              folder = "INBOX"
+              for f in folders or []:
+                  line = f.decode(errors="replace")
+                  if "\\All" in line:
+                      folder = line.rsplit(' "/" ', 1)[-1]
+                      break
+              imap.select(folder)
+
+              _, data = imap.search(None, "UNSEEN", "FROM", f'"{TO_EMAIL}"')
+              for num in data[0].split():
+                  _, msgdata = imap.fetch(num, "(BODY.PEEK[])")
+                  msg = email.message_from_bytes(msgdata[0][1])
+                  raw_subject = str(make_header(decode_header(msg.get("Subject", "")))).strip()
+                  subj_lower = raw_subject.lower()
+
+                  if not any(k in subj_lower for k in ["yt", "yt3", "yt4", "yt5"]):
+                      continue
+
+                  imap.store(num, "+FLAGS", "\\Seen")
+                  url = extract_url(get_body(msg))
+                  if not url:
+                      continue
+
+                  os.makedirs("download", exist_ok=True)
+                  
+                  modes = []
+                  if "yt3" in subj_lower:
+                      modes = ["audio"]
+                  elif "yt4" in subj_lower:
+                      modes = ["video"]
+                  elif "yt5" in subj_lower:
+                      modes = ["html5"]
+                  elif "yt" in subj_lower:
+                      modes = ["audio", "video"]
+
+                  token = get_drive_token()
+                  folder_id = get_or_create_drive_folder(token, DRIVE_FOLDER_NAME)
+
+                  for m in modes:
+                      cmd = ["yt-dlp", "--force-ipv4"]
+                      if os.path.exists(cookies_path):
+                          cmd.extend(["--cookies", cookies_path])
+
+                      if m == "audio":
+                          cmd.extend(["--extract-audio", "--audio-format", "mp3", "--output", "download/%(title)s.%(ext)s", "--restrict-filenames", url])
+                      elif m in ["video", "html5"]:
+                          cmd.extend(["--format", "bv*[height<=720]+ba/b[height<=720]/b", "--merge-output-format", "mp4", "--output", "download/%(title)s.%(ext)s", "--restrict-filenames", url])
+                      
+                      subprocess.run(cmd, check=True)
+
+                  links = []
+                  for fp in glob.glob("download/*"):
+                      if "yt5" in subj_lower and fp.endswith(".mp4"):
+                          title = os.path.splitext(os.path.basename(fp))[0]
+                          out_html = f"download/{title}.html"
+                          with open(fp, "rb") as f:
+                              b64 = base64.b64encode(f.read()).decode("ascii")
+                          html_content = f"<!doctype html><html lang='he' dir='rtl'><head><meta charset='utf-8'><title>{title}</title></head><body style='background:#121212;color:#fff;text-align:center;'><video controls playsinline style='width:100%;max-width:800px;'><source src='data:video/mp4;base64,{b64}' type='video/mp4'></video></body></html>"
+                          with open(out_html, "w", encoding="utf-8") as hf:
+                              hf.write(html_content)
+                          os.remove(fp)
+                          fp = out_html
+
+                      link = upload_to_drive(fp, token, folder_id)
+                      links.append(link)
+
+                  send_mail(parseaddr(msg["From"])[1], raw_subject, "\n".join(links))
+                  for fp in glob.glob("download/*"):
+                      os.remove(fp)
+
+              imap.logout()
+
+          if __name__ == "__main__":
+              main()
+          EOF
