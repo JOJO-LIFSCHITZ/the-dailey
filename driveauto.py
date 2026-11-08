@@ -25,7 +25,6 @@ FEEDS = [
     "https://feeds.megaphone.fm/GLT1412515089",
     "https://omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/A91018A4-EA4F-4130-BF55-AE270180C327/44710ECC-10BB-48D1-93C7-AE270180C33E/podcast.rss",
     "https://www.omnycontent.com/d/playlist/2ee97a4e-8795-4260-9648-accf00a38c6a/ac2da21e-2193-4683-bcb5-accf011076ad/409bad89-c4c2-46cb-b69b-accf01152781/podcast.rss",
-    "https://www.spreaker.com/show/6951904/episodes/feed",
     "https://feeds.simplecast.com/qm_9xx0g",
     "https://feeds.simplecast.com/JZSQrle9",
     "https://feeds.megaphone.fm/WWO7410387571",
@@ -52,7 +51,6 @@ FEEDS = [
     "https://thisislow.com/podcast.rss",
     "https://feeds.megaphone.fm/cyberwire-daily-podcast",
     "https://feeds.acast.com/public/shows/cyber",
-    "https://feeds.soundcloud.com/users/soundcloud:users:261098918/sounds.rss",
 ]
 
 DEFAULT_TO = ""
