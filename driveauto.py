@@ -448,6 +448,7 @@ def download_podcast(url, folder):
 
 
 def process_entry(feed_title, entry):
+    """מעבד פרק אחד. מחזיר True בהצלחה ו-False בכישלון."""
     title = entry.get("title", "New episode")
     link = entry.get("link", "")
     subject = f"[{feed_title}] {title}"
@@ -458,13 +459,15 @@ def process_entry(feed_title, entry):
             enclosures = entry.get("enclosures", [])
             if not enclosures:
                 send_error_mail(subject, f"No audio file found.\n{link}")
-                return
+                return False
             path = download_podcast(enclosures[0]["href"], tmp)
             dl_url = upload_to_drive(path, f"{safe}.mp3", feed_title)
             print(f"Uploaded: [{feed_title}] {title} -> {dl_url}")
             send_download_mail(feed_title, title, dl_url, link)
+            return True
         except Exception as e:
             send_error_mail(subject, f"Could not process the episode.\nError: {e}\n{link}")
+            return False
 
 
 def parse_feed(url):
@@ -524,19 +527,29 @@ def main():
 
         seen = set(state[feed_url])
 
-        for entry, eid in reversed(list(zip(entries, ids))):
+        # מועמדים: חדש -> ישן, רק מה שלא נראה ובתוך חלון 7 הימים
+        candidates = []
+        for entry, eid in zip(entries, ids):
             if eid in seen:
                 continue
-
             pub_parsed = entry.get("published_parsed")
             if pub_parsed:
-                entry_date = datetime.datetime.fromtimestamp(mktime(pub_parsed), tz=datetime.timezone.utc)
+                entry_date = datetime.datetime.fromtimestamp(
+                    mktime(pub_parsed), tz=datetime.timezone.utc
+                )
                 if entry_date < cutoff_time:
-                    seen.add(eid)
+                    seen.add(eid)  # ישן מדי, מוותרים
                     continue
+            candidates.append((entry, eid))
 
-            process_entry(feed_title, entry)
-            seen.add(eid)
+        # מנסים מהחדש לישן, עוצרים אחרי הצלחה אחת
+        for i, (entry, eid) in enumerate(candidates):
+            if process_entry(feed_title, entry):
+                # מסמנים כנצפה את הפרק שהצליח ואת כל הישנים ממנו.
+                # פרקים חדשים יותר שנכשלו נשארים לא-נצפים ויינסו שוב בהרצה הבאה.
+                for _, done_id in candidates[i:]:
+                    seen.add(done_id)
+                break
 
         state[feed_url] = list(seen)
         save_state(state)  # שמירת מצב לאחר כל פיד
